@@ -119,7 +119,9 @@ test("the page keeps what to act on short and folds the long pricing notes away 
   assert.deepEqual(askSentences(""), []);
   assert.deepEqual(askSentences("Pat to decide whether to waive inspection; do not waive it for critical parts. Done."), ["Pat to decide whether to waive inspection; do not waive it for critical parts."], "a clause after a semicolon stays with its sentence");
   assert.deepEqual(askSentences("Size is known. Should we charge for the sample lot? Please decide whether to rush it."), ["Should we charge for the sample lot?", "Please decide whether to rush it."]);
-  assert.deepEqual(askSentences("Please decide whether the U.S. Navy spec applies, e.g. Rev. B. Confirm the finish before quoting. Noted."), ["Please decide whether the U.S. Navy spec applies, e.g. Rev. B.", "Confirm the finish before quoting."]);
+  assert.deepEqual(askSentences("Please decide whether the U.S. Navy drawing applies, e.g. Rev. B. Confirm the finish before quoting. Noted."), ["Please decide whether the U.S. Navy drawing applies, e.g. Rev. B. Confirm the finish before quoting."], "short forms join sentences, never break one");
+  assert.deepEqual(askSentences("Please confirm the 2 in. OD before quoting. Noted here."), ["Please confirm the 2 in. OD before quoting."]);
+  assert.deepEqual(askSentences("Cleaned to Level 300. Pat to decide the lead time (rush or standard). Noted here."), ["Pat to decide the lead time (rush or standard)."]);
   const long = `Pat to decide ${"whether the long case applies ".repeat(12)}today.`;
   const onlyLong = renderHtml({ ...v1, lines: [{ ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: long } } }] });
   assert.match(onlyLong, /<h3>Needs your answer<\/h3><p class="muted">1 question is in the full notes\.<\/p>/, "a question too long to show is counted, never dropped");

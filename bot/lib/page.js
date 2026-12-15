@@ -131,9 +131,13 @@ function sizeFact(line) {
 // clause after a semicolon is never dropped. Long ones are returned too: the
 // page counts them and leaves them in the full notes rather than cut them.
 const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bplease (decide|confirm|advise|answer)\b|^(decide|confirm|answer|advise)\b|\?$/i;
-// A full stop after one letter or a common short form does not end a sentence.
-const NOT_AN_END = "(?<!\\b[A-Za-z]\\.)(?<!\\b(?:No|Rev|Fig|Qty|qty|approx|vs|etc|Inc|Co|Corp|Ltd|St|Dr|Mr|Ms|e\\.g|i\\.e)\\.)";
-const SENTENCE_END = new RegExp(`(?<=[.?])${NOT_AN_END}\\s+(?=[A-Z('"])`);
+// Where a sentence ends. When in doubt the text stays together: a full stop
+// ends a sentence only after a word of four or more lowercase letters that is
+// not a known short form, or after a digit or closing bracket or quote. So a
+// short form ("2 in. OD", "Rev. B.", "U.S.") can join two sentences but never
+// breaks one, and what is shown is never a fragment.
+const SHORT_FORMS = "approx|corp|dept|misc|incl|excl|temp|cert|assy|reqd|spec|specs|dwg|est|max|min|dia|qty|ref|rev|fig|etc|inc|ltd";
+const SENTENCE_END = new RegExp(`(?:(?<=\\?)|(?<=[a-z]{4}\\.)(?<!\\b(?:${SHORT_FORMS})\\.)|(?<=[0-9)\\]'"]\\.))\\s+(?=[A-Z('"])`);
 export const ASK_MAX = 260;
 export function askSentences(note) {
   return String(note || "").split(SENTENCE_END).map((part) => part.trim()).filter((part) => ASK.test(part));
