@@ -126,6 +126,22 @@ function sizeFact(line) {
   return `<div class="size-fact"><dt>Size</dt><dd>${main}${classes.length ? `<span class="size-classes">${classes.map((item) => `<span class="chip muted">${esc(item)}</span>`).join("")}</span>` : ""}${drawnText ? `<span class="print-note">Print: ${esc(drawnText)}${drawn.source ? ` <span class="muted">· ${esc(drawn.source)}</span>` : ""}</span>` : ""}</dd></div>`;
 }
 
+// Wording in a pricing note that asks someone to decide or answer something.
+// Notes are free text, so nothing is lifted out of them (any rule for where a
+// sentence ends can be wrong and would show a sentence in part). The page
+// counts these places and marks them where they stand, inside the full note.
+const ASK = /\b(?:to|must|should|needs? to) (?:decide|answer|judge)\b|\bquestions? for\b|\bopen items? for\b|\bplease (?:decide|confirm|advise|answer)\b/gi;
+export function markAsks(note) {
+  const text = String(note || "");
+  let count = 0, html = "", last = 0;
+  for (const match of text.matchAll(ASK)) {
+    html += `${esc(text.slice(last, match.index))}<mark>${esc(match[0])}</mark>`;
+    last = match.index + match[0].length;
+    count += 1;
+  }
+  return { count, html: html + esc(text.slice(last)) };
+}
+
 function quoteSection(decision, view, groups, quote, state) {
   const byLine = new Map(quote.entries.map((entry) => [entry.lineId, entry]));
   const po = poTotal(decision, view);
@@ -158,13 +174,16 @@ function quoteSection(decision, view, groups, quote, state) {
   const checks = decision.lines.flatMap((line) => summarizeLine(line, decision).checks)
     .filter((item) => !/^(Labor|Lot minimum):/.test(item))
     .filter((item) => (seen.has(item) ? false : seen.add(item)));
-  const checklist = checks.length ? `<div class="checklist" data-key="${esc(`${decision.caseId}:v${decision.lifecycle.recommendationVersion}`)}">
-      <div class="checklist-head"><h3>Before you send</h3><span class="progress" aria-live="polite"><span data-done>0</span> of ${checks.length} checked</span></div>
-      ${checks.map((item, index) => {
-        const [label, ...rest] = item.split(": ");
-        return `<label class="check"><input type="checkbox" data-index="${index}"><span class="box">${ICON.check}</span><span class="check-text"><b>${esc(label)}</b><span>${esc(rest.join(": "))}</span></span></label>`;
-      }).join("")}
-    </div>` : "";
+  // What the reader acts on before sending, kept short: the pricing step's own
+  // one-sentence checks when a record carries them, and a plain line when the
+  // notes ask for a decision. The notes themselves, which run long, are whole
+  // and one click away, with each ask marked where it stands.
+  const written = [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []))].slice(0, 3);
+  const notes = checks.map((item) => { const at = item.indexOf(": "); return { label: item.slice(0, at), ...markAsks(item.slice(at + 2)) }; });
+  const asked = notes.reduce((sum, note) => sum + note.count, 0);
+  const checklist = `${asked ? `<div class="send-block"><h3>Needs your answer</h3><p>The pricing notes ask for a decision in ${asked} place${asked === 1 ? "" : "s"}. ${asked === 1 ? "It is" : "They are"} marked in the full notes below.</p></div>` : ""}
+    ${written.length ? `<div class="send-block"><h3>Check before sending</h3><ul class="short-checks">${written.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}
+    ${notes.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${notes.length}</span></summary>${notes.map((note) => `<p class="full-note"><b>${esc(note.label)}</b> ${note.html}</p>`).join("")}</details>` : ""}`;
 
   const confidence = caseConfidence(decision.lines, view);
   const reasons = reasonsText(confidence.weakest);

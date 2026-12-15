@@ -111,3 +111,23 @@ test("business days skip weekends", () => {
   assert.equal(businessDaysSince("2026-09-26T20:00:00Z", new Date("2026-09-27T20:00:00Z")), 0);
   assert.equal(businessDaysSince(null, new Date()), null);
 });
+
+test("the page keeps what to act on short and folds the long pricing notes away whole", async () => {
+  const { markAsks } = await import("../../bot/lib/page.js");
+  const { escapeHtml } = await import("../../bot/lib/render.js");
+  const note = "NEW PART: no earlier quote for this part. SIZE IS APPROXIMATE from the email; no drawing. Pat to decide whether the 2 in. OD sample lot is charged; see para. A <B>. Measured size not checked.";
+  const marked = markAsks(note);
+  assert.equal(marked.count, 1);
+  assert.equal(marked.html.replace(/<\/?mark>/g, ""), escapeHtml(note), "marking changes nothing in the note and drops nothing");
+  assert.match(marked.html, /Pat <mark>to decide<\/mark> whether/);
+  assert.deepEqual(markAsks(""), { count: 0, html: "" });
+  const line = { ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: note, checks: ["Size came from the email, not a drawing; confirm it before sending."] } } };
+  const html = renderHtml({ ...v1, lines: [line] });
+  assert.match(html, /<h3>Needs your answer<\/h3><p>The pricing notes ask for a decision in 1 place\. It is marked in the full notes below\.<\/p>/);
+  assert.match(html, /<h3>Check before sending<\/h3><ul class="short-checks"><li>Size came from the email/);
+  assert.match(html, /<details class="fold notes">/);
+  assert.ok(html.includes("Measured size not checked."), "the full note is still on the page, inside the fold");
+  assert.ok(!html.includes('class="checklist"'), "no checklist of long notes to tick");
+  const quiet = renderHtml({ ...v1, lines: [{ ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: "Size read from the drawing." } } }] });
+  assert.ok(!quiet.includes("Needs your answer"));
+});
