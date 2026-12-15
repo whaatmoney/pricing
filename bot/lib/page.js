@@ -127,10 +127,13 @@ function sizeFact(line) {
 }
 
 // Whole sentences from a pricing note that ask someone to decide or answer
-// something. A sentence too long to read at a glance stays in the full notes.
-const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bto answer before\b/i;
+// something. A sentence ends only at a full stop or question mark, so a
+// clause after a semicolon is never dropped. Long ones are returned too: the
+// page counts them and leaves them in the full notes rather than cut them.
+const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bplease (decide|confirm|advise|answer)\b|\?$/i;
+export const ASK_MAX = 260;
 export function askSentences(note) {
-  return String(note || "").split(/(?<=[.;?])\s+(?=[A-Z('"])/).map((part) => part.trim().replace(/;$/, ".")).filter((part) => ASK.test(part) && part.length <= 260);
+  return String(note || "").split(/(?<=[.?])\s+(?=[A-Z('"])/).map((part) => part.trim()).filter((part) => ASK.test(part));
 }
 
 function quoteSection(decision, view, groups, quote, state) {
@@ -172,7 +175,9 @@ function quoteSection(decision, view, groups, quote, state) {
   const written = [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []))].slice(0, 3);
   const asks = [...new Set(decision.lines.flatMap((line) => askSentences(line.request.drawing?.caveat)))];
   const bullets = (items) => `<ul class="short-checks">${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`;
-  const checklist = `${asks.length ? `<div class="send-block"><h3>Needs your answer</h3>${bullets(asks.slice(0, 3))}${asks.length > 3 ? `<p class="muted">${asks.length - 3} more in the full notes.</p>` : ""}</div>` : ""}
+  const shownAsks = asks.filter((item) => item.length <= ASK_MAX).slice(0, 3);
+  const moreAsks = asks.length - shownAsks.length;
+  const checklist = `${asks.length ? `<div class="send-block"><h3>Needs your answer</h3>${shownAsks.length ? bullets(shownAsks) : ""}${moreAsks ? `<p class="muted">${shownAsks.length ? `${moreAsks} more` : `${moreAsks} question${moreAsks === 1 ? " is" : "s are"}`} in the full notes.</p>` : ""}</div>` : ""}
     ${written.length ? `<div class="send-block"><h3>Check before sending</h3>${bullets(written)}</div>` : ""}
     ${checks.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${checks.length}</span></summary>${checks.map((item) => {
       const [label, ...rest] = item.split(": ");

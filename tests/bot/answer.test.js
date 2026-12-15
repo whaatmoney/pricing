@@ -117,6 +117,11 @@ test("the page keeps what to act on short and folds the long pricing notes away 
   const note = "NEW PART: no earlier quote for this part. SIZE IS APPROXIMATE from the email; no drawing. Pat to decide whether the sample lot is charged. Measured size not checked.";
   assert.deepEqual(askSentences(note), ["Pat to decide whether the sample lot is charged."]);
   assert.deepEqual(askSentences(""), []);
+  assert.deepEqual(askSentences("Pat to decide whether to waive inspection; do not waive it for critical parts. Done."), ["Pat to decide whether to waive inspection; do not waive it for critical parts."], "a clause after a semicolon stays with its sentence");
+  assert.deepEqual(askSentences("Size is known. Should we charge for the sample lot? Please decide whether to rush it."), ["Should we charge for the sample lot?", "Please decide whether to rush it."]);
+  const long = `Pat to decide ${"whether the long case applies ".repeat(12)}today.`;
+  const onlyLong = renderHtml({ ...v1, lines: [{ ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: long } } }] });
+  assert.match(onlyLong, /<h3>Needs your answer<\/h3><p class="muted">1 question is in the full notes\.<\/p>/, "a question too long to show is counted, never dropped");
   const line = { ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: note, checks: ["Size came from the email, not a drawing; confirm it before sending."] } } };
   const html = renderHtml({ ...v1, lines: [line] });
   assert.match(html, /<h3>Needs your answer<\/h3><ul class="short-checks"><li>Pat to decide whether the sample lot is charged\.<\/li>/);
