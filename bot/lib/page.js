@@ -130,10 +130,13 @@ function sizeFact(line) {
 // something. A sentence ends only at a full stop or question mark, so a
 // clause after a semicolon is never dropped. Long ones are returned too: the
 // page counts them and leaves them in the full notes rather than cut them.
-const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bplease (decide|confirm|advise|answer)\b|\?$/i;
+const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bplease (decide|confirm|advise|answer)\b|^(decide|confirm|answer|advise)\b|\?$/i;
+// A full stop after one letter or a common short form does not end a sentence.
+const NOT_AN_END = "(?<!\\b[A-Za-z]\\.)(?<!\\b(?:No|Rev|Fig|Qty|qty|approx|vs|etc|Inc|Co|Corp|Ltd|St|Dr|Mr|Ms|e\\.g|i\\.e)\\.)";
+const SENTENCE_END = new RegExp(`(?<=[.?])${NOT_AN_END}\\s+(?=[A-Z('"])`);
 export const ASK_MAX = 260;
 export function askSentences(note) {
-  return String(note || "").split(/(?<=[.?])\s+(?=[A-Z('"])/).map((part) => part.trim()).filter((part) => ASK.test(part));
+  return String(note || "").split(SENTENCE_END).map((part) => part.trim()).filter((part) => ASK.test(part));
 }
 
 function quoteSection(decision, view, groups, quote, state) {
@@ -169,11 +172,12 @@ function quoteSection(decision, view, groups, quote, state) {
     .filter((item) => !/^(Labor|Lot minimum):/.test(item))
     .filter((item) => (seen.has(item) ? false : seen.add(item)));
   // What the reader acts on before sending, kept short: the pricing step's own
-  // one-sentence checks when a record has them, and any sentence in its notes
-  // that asks for a decision. The notes themselves, which run long, are whole
+  // one-sentence checks when a record has them, and any sentence in the notes
+  // below that asks for a decision (found by its wording, so the full notes
+  // remain the record). The notes themselves, which run long, are whole
   // and one click away; they are never cut to fit.
   const written = [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []))].slice(0, 3);
-  const asks = [...new Set(decision.lines.flatMap((line) => askSentences(line.request.drawing?.caveat)))];
+  const asks = [...new Set(checks.flatMap((item) => askSentences(item.slice(item.indexOf(": ") + 2))))];
   const bullets = (items) => `<ul class="short-checks">${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`;
   const shownAsks = asks.filter((item) => item.length <= ASK_MAX).slice(0, 3);
   const moreAsks = asks.length - shownAsks.length;
