@@ -113,23 +113,21 @@ test("business days skip weekends", () => {
 });
 
 test("the page keeps what to act on short and folds the long pricing notes away whole", async () => {
-  const { askSentences } = await import("../../bot/lib/page.js");
-  const note = "NEW PART: no earlier quote for this part. SIZE IS APPROXIMATE from the email; no drawing. Pat to decide whether the sample lot is charged. Measured size not checked.";
-  assert.deepEqual(askSentences(note), ["Pat to decide whether the sample lot is charged."]);
-  assert.deepEqual(askSentences(""), []);
-  assert.deepEqual(askSentences("Pat to decide whether to waive inspection; do not waive it for critical parts. Done."), ["Pat to decide whether to waive inspection; do not waive it for critical parts."], "a clause after a semicolon stays with its sentence");
-  assert.deepEqual(askSentences("Size is known. Should we charge for the sample lot? Please decide whether to rush it."), ["Should we charge for the sample lot?", "Please decide whether to rush it."]);
-  assert.deepEqual(askSentences("Please decide whether the U.S. Navy drawing applies, e.g. Rev. B. Confirm the finish before quoting. Noted."), ["Please decide whether the U.S. Navy drawing applies, e.g. Rev. B. Confirm the finish before quoting."], "short forms join sentences, never break one");
-  assert.deepEqual(askSentences("Please confirm the 2 in. OD before quoting. Noted here."), ["Please confirm the 2 in. OD before quoting."]);
-  assert.deepEqual(askSentences("Cleaned to Level 300. Pat to decide the lead time (rush or standard). Noted here."), ["Pat to decide the lead time (rush or standard)."]);
-  const long = `Pat to decide ${"whether the long case applies ".repeat(12)}today.`;
-  const onlyLong = renderHtml({ ...v1, lines: [{ ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: long } } }] });
-  assert.match(onlyLong, /<h3>Needs your answer<\/h3><p class="muted">1 question is in the full notes\.<\/p>/, "a question too long to show is counted, never dropped");
+  const { markAsks } = await import("../../bot/lib/page.js");
+  const { escapeHtml } = await import("../../bot/lib/render.js");
+  const note = "NEW PART: no earlier quote for this part. SIZE IS APPROXIMATE from the email; no drawing. Pat to decide whether the 2 in. OD sample lot is charged; see para. A <B>. Measured size not checked.";
+  const marked = markAsks(note);
+  assert.equal(marked.count, 1);
+  assert.equal(marked.html.replace(/<\/?mark>/g, ""), escapeHtml(note), "marking changes nothing in the note and drops nothing");
+  assert.match(marked.html, /Pat <mark>to decide<\/mark> whether/);
+  assert.deepEqual(markAsks(""), { count: 0, html: "" });
   const line = { ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: note, checks: ["Size came from the email, not a drawing; confirm it before sending."] } } };
   const html = renderHtml({ ...v1, lines: [line] });
-  assert.match(html, /<h3>Needs your answer<\/h3><ul class="short-checks"><li>Pat to decide whether the sample lot is charged\.<\/li>/);
+  assert.match(html, /<h3>Needs your answer<\/h3><p>The pricing notes ask for a decision in 1 place\. It is marked in the full notes below\.<\/p>/);
   assert.match(html, /<h3>Check before sending<\/h3><ul class="short-checks"><li>Size came from the email/);
   assert.match(html, /<details class="fold notes">/);
   assert.ok(html.includes("Measured size not checked."), "the full note is still on the page, inside the fold");
   assert.ok(!html.includes('class="checklist"'), "no checklist of long notes to tick");
+  const quiet = renderHtml({ ...v1, lines: [{ ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: "Size read from the drawing." } } }] });
+  assert.ok(!quiet.includes("Needs your answer"));
 });

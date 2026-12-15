@@ -126,21 +126,20 @@ function sizeFact(line) {
   return `<div class="size-fact"><dt>Size</dt><dd>${main}${classes.length ? `<span class="size-classes">${classes.map((item) => `<span class="chip muted">${esc(item)}</span>`).join("")}</span>` : ""}${drawnText ? `<span class="print-note">Print: ${esc(drawnText)}${drawn.source ? ` <span class="muted">· ${esc(drawn.source)}</span>` : ""}</span>` : ""}</dd></div>`;
 }
 
-// Whole sentences from a pricing note that ask someone to decide or answer
-// something. A sentence ends only at a full stop or question mark, so a
-// clause after a semicolon is never dropped. Long ones are returned too: the
-// page counts them and leaves them in the full notes rather than cut them.
-const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bplease (decide|confirm|advise|answer)\b|^(decide|confirm|answer|advise)\b|\?$/i;
-// Where a sentence ends. When in doubt the text stays together: a full stop
-// ends a sentence only after a word of four or more lowercase letters that is
-// not a known short form, or after a digit or closing bracket or quote. So a
-// short form ("2 in. OD", "Rev. B.", "U.S.") can join two sentences but never
-// breaks one, and what is shown is never a fragment.
-const SHORT_FORMS = "approx|corp|dept|misc|incl|excl|temp|cert|assy|reqd|spec|specs|dwg|est|max|min|dia|qty|ref|rev|fig|etc|inc|ltd";
-const SENTENCE_END = new RegExp(`(?:(?<=\\?)|(?<=[a-z]{4}\\.)(?<!\\b(?:${SHORT_FORMS})\\.)|(?<=[0-9)\\]'"]\\.))\\s+(?=[A-Z('"])`);
-export const ASK_MAX = 260;
-export function askSentences(note) {
-  return String(note || "").split(SENTENCE_END).map((part) => part.trim()).filter((part) => ASK.test(part));
+// Wording in a pricing note that asks someone to decide or answer something.
+// Notes are free text, so nothing is lifted out of them (any rule for where a
+// sentence ends can be wrong and would show a sentence in part). The page
+// counts these places and marks them where they stand, inside the full note.
+const ASK = /\b(?:to|must|should|needs? to) (?:decide|answer|judge)\b|\bquestions? for\b|\bopen items? for\b|\bplease (?:decide|confirm|advise|answer)\b/gi;
+export function markAsks(note) {
+  const text = String(note || "");
+  let count = 0, html = "", last = 0;
+  for (const match of text.matchAll(ASK)) {
+    html += `${esc(text.slice(last, match.index))}<mark>${esc(match[0])}</mark>`;
+    last = match.index + match[0].length;
+    count += 1;
+  }
+  return { count, html: html + esc(text.slice(last)) };
 }
 
 function quoteSection(decision, view, groups, quote, state) {
@@ -176,21 +175,15 @@ function quoteSection(decision, view, groups, quote, state) {
     .filter((item) => !/^(Labor|Lot minimum):/.test(item))
     .filter((item) => (seen.has(item) ? false : seen.add(item)));
   // What the reader acts on before sending, kept short: the pricing step's own
-  // one-sentence checks when a record has them, and any sentence in the notes
-  // below that asks for a decision (found by its wording, so the full notes
-  // remain the record). The notes themselves, which run long, are whole
-  // and one click away; they are never cut to fit.
+  // one-sentence checks when a record carries them, and a plain line when the
+  // notes ask for a decision. The notes themselves, which run long, are whole
+  // and one click away, with each ask marked where it stands.
   const written = [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []))].slice(0, 3);
-  const asks = [...new Set(checks.flatMap((item) => askSentences(item.slice(item.indexOf(": ") + 2))))];
-  const bullets = (items) => `<ul class="short-checks">${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`;
-  const shownAsks = asks.filter((item) => item.length <= ASK_MAX).slice(0, 3);
-  const moreAsks = asks.length - shownAsks.length;
-  const checklist = `${asks.length ? `<div class="send-block"><h3>Needs your answer</h3>${shownAsks.length ? bullets(shownAsks) : ""}${moreAsks ? `<p class="muted">${shownAsks.length ? `${moreAsks} more` : `${moreAsks} question${moreAsks === 1 ? " is" : "s are"}`} in the full notes.</p>` : ""}</div>` : ""}
-    ${written.length ? `<div class="send-block"><h3>Check before sending</h3>${bullets(written)}</div>` : ""}
-    ${checks.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${checks.length}</span></summary>${checks.map((item) => {
-      const [label, ...rest] = item.split(": ");
-      return `<p class="full-note"><b>${esc(label)}</b> ${esc(rest.join(": "))}</p>`;
-    }).join("")}</details>` : ""}`;
+  const notes = checks.map((item) => { const at = item.indexOf(": "); return { label: item.slice(0, at), ...markAsks(item.slice(at + 2)) }; });
+  const asked = notes.reduce((sum, note) => sum + note.count, 0);
+  const checklist = `${asked ? `<div class="send-block"><h3>Needs your answer</h3><p>The pricing notes ask for a decision in ${asked} place${asked === 1 ? "" : "s"}. ${asked === 1 ? "It is" : "They are"} marked in the full notes below.</p></div>` : ""}
+    ${written.length ? `<div class="send-block"><h3>Check before sending</h3><ul class="short-checks">${written.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}
+    ${notes.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${notes.length}</span></summary>${notes.map((note) => `<p class="full-note"><b>${esc(note.label)}</b> ${note.html}</p>`).join("")}</details>` : ""}`;
 
   const confidence = caseConfidence(decision.lines, view);
   const reasons = reasonsText(confidence.weakest);

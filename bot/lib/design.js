@@ -202,6 +202,8 @@ tr.pick td { font-weight:600; }
 .send-block { border-top:1px solid var(--line); padding-top:var(--s4); }
 .send-block h3 { margin:0 0 var(--s2); }
 .short-checks { margin:0; padding-left:var(--s5); display:grid; gap:var(--s1); }
+.fold.notes mark { background:var(--warn-bg, #fdf3d7); color:inherit; font-weight:650; padding:0 2px; border-radius:3px; }
+.send-block p { margin:0; }
 .fold.notes .full-note { margin:0; padding:var(--s3) var(--s4); border-top:1px solid var(--line); color:var(--ink-2); font-size:14px; overflow-wrap:anywhere; }
 .checklist-head { display:flex; align-items:baseline; justify-content:space-between; gap:var(--s3); margin-bottom:var(--s1); }
 .tracker { font-size:12px; font-weight:600; color:var(--ink-3); }
