@@ -34,7 +34,14 @@ const plainWords = (text) => String(text)
   .replace(/\bEnvelope L x W x H is required\.?/g, "the part's size (length, width, height) is needed.")
   .replace(/\bEnvelope\b/g, "Size").replace(/\benvelope\b/g, "size");
 // "the 003-A, 12 pieces line", not "L1".
-const lineName = (line) => `${line.request.partNumber}, ${pieces(line.request.quantity, line.request.uom)}`;
+// The part's name is the one its price row carries (with "option N" when the
+// same part is asked for under two processes), so every mention matches.
+function lineNamer(decision) {
+  const groups = groupLines(decision.lines);
+  const names = groupNames(groups);
+  const byLine = new Map(groups.flatMap((group, at) => group.map((line) => [line.lineId, names[at]])));
+  return (line) => `${byLine.get(line.lineId) || line.request.partNumber}, ${pieces(line.request.quantity, line.request.uom)}`;
+}
 
 // One readable name per priced group. The same part asked for under two
 // processes is "… · option 1" and "… · option 2" everywhere it is named, so a
@@ -70,6 +77,7 @@ const localDay = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "sh
 function stateOf(decision, view, sent = false) {
   const version = decision.lifecycle.recommendationVersion;
   const tone = displayStatus(decision, view).tone;
+  const lineName = lineNamer(decision);
   const current = decision.lines.map((line) => ({ line, entry: view.current.get(line.lineId) })).filter((item) => item.entry);
   if (!current.length) {
     const versions = [...new Set(view.earlier.map((entry) => `v${entry.version}`))].join(", ");
@@ -245,7 +253,7 @@ function quoteSection(decision, view, groups, quote, state) {
     <div class="confidence ${tone}">
       <span class="chip ${tone}">Confidence: ${confidence.level}</span>
       ${reasons.length ? `<ul>${reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
-      ${confidence.lines.length > 1 && new Set(confidence.lines.map((item) => item.level)).size > 1 ? `<p class="muted small">Weakest: ${esc(lineName(decision.lines.find((line) => line.lineId === confidence.weakest.lineId) || decision.lines[0]))}.</p>` : ""}
+      ${confidence.lines.length > 1 && new Set(confidence.lines.map((item) => item.level)).size > 1 ? `<p class="muted small">Weakest: ${esc(lineNamer(decision)(decision.lines.find((line) => line.lineId === confidence.weakest.lineId) || decision.lines[0]))}.</p>` : ""}
     </div>
     ${acts}
   </section>`;
@@ -282,24 +290,30 @@ function whySection(decision, groups) {
 // quote went out at is read from the sent email, so the page asks for nothing:
 // no lines to copy, no commands. Nothing recorded, no section.
 function decidedSection(decision, view) {
+  const lineName = lineNamer(decision);
   const rows = decision.lines.map((line) => {
     const recorded = view.current.get(line.lineId);
     const decided = recorded && recorded.choice !== "correction";
     const reviews = view.reviews.filter((item) => item.lineId === line.lineId).map((item) => `<p class="review ${item.verdict}">${item.verdict === "ok" ? ICON.check : ICON.alert}<span>${esc(describeReview(item))}</span></p>`).join("");
-    const earlier = view.earlier.filter((entry) => entry.lineId === line.lineId).map((entry) => `<p class="earlier">Earlier: ${esc(plain(describeDecision(entry)))} It does not apply to this version.</p>`).join("");
-    if (!recorded && !reviews && !earlier) return "";
+    if (!recorded && !reviews) return "";
     return `<div class="decision-row">
-      <div class="decision-line"><span class="line-id">${esc(line.request.partNumber)}</span><span>${esc(pieces(line.request.quantity, line.request.uom))}</span></div>
+      <div class="decision-line"><span class="line-id">${esc(lineName(line))}</span></div>
       <div class="decision-body">
         ${recorded ? `<div class="recorded ${decided ? "ok" : "alert"}">${decided ? ICON.check : ICON.alert}<p>${esc(plain(describeDecision(recorded, line.recommendation.lotMinimum?.minimum)))}</p></div>` : ""}
-        ${reviews}${earlier}
+        ${reviews}
       </div>
     </div>`;
   }).join("");
-  if (!rows) return "";
+  // A decision on an earlier version is listed on its own, never under one of
+  // this version's parts: the line it was made on may have changed since.
+  const earlier = view.earlier.length ? `<div class="decision-row">
+      <div class="decision-line"><span class="line-id">Earlier versions</span></div>
+      <div class="decision-body">${view.earlier.map((entry) => `<p class="earlier">Earlier: ${esc(plain(describeDecision(entry)))} It does not apply to this version.</p>`).join("")}</div>
+    </div>` : "";
+  if (!rows && !earlier) return "";
   return `<section id="decided" class="panel" aria-labelledby="decided-title">
     <h2 id="decided-title">What was decided</h2>
-    ${rows}
+    ${rows}${earlier}
   </section>`;
 }
 

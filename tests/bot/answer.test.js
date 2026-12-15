@@ -184,11 +184,19 @@ test("a quote the board has seen sent never reads as not sent", () => {
 
 test("the same part under two processes is told apart wherever it is named", () => {
   const twin = { ...v1.lines[0], lineId: "L9", request: { ...v1.lines[0].request, process: { ...v1.lines[0].request.process, verbatim: "A second, different process" } } };
-  const html = renderHtml({ ...v1, lines: [...v1.lines, twin] }, { lifecycle: v1.lifecycle });
-  const name = `${v1.lines[0].request.partNumber}`;
+  const both = { ...v1, lines: [...v1.lines, twin] };
+  const html = renderHtml(both, { lifecycle: v1.lifecycle });
   assert.ok(html.includes(" · option 1</b>") && html.includes(" · option 2</b>"), "price rows");
-  assert.ok(html.includes(` · option 2</dd>`), "the part's own details carry the same name");
-  assert.ok(html.indexOf(name) > 0);
+  assert.ok(html.includes(" · option 2</dd>"), "the part's own details carry the same name");
+  // Approve one of the two: the status and the record say which.
+  const dir = outputs();
+  fs.writeFileSync(path.join(dir, `CLAUDE-DECISION-${CASE}-v1.json`), JSON.stringify(both));
+  answer(dir, `${CASE} v1 L9 approve ${twin.recommendation.preferred.unitPrice}`);
+  const decided = renderHtml(both, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) });
+  const status = decided.match(/<p class="status[^>]*>([^<]*)<\/p>/)[1];
+  assert.match(status, /^Partly decided: [^;]* · option 2, \d+ pieces? at /);
+  assert.match(status, /Still needs review: [^;]* · option 1, /);
+  assert.match(decided, /<span class="line-id">[^<]* · option 2, \d+ pieces?<\/span>/);
 });
 
 test("sent progress wins over every 'not sent' wording, whatever is recorded, and a correction still warns", () => {
@@ -223,4 +231,9 @@ test("an earlier version's decision is counted, never described with this versio
   const changed = { ...v1, inputsFingerprint: "fp-2", lifecycle: { ...v1.lifecycle, recommendationVersion: 2 }, lines: v1.lines.map((line) => (line.lineId === "L1" ? { ...line, request: { ...line.request, quantity: 777 } } : line)) };
   const status = renderHtml(changed, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) }).match(/<p class="status[^>]*>([^<]*)<\/p>/)[1];
   assert.equal(status, "A decision was recorded on v1. Earlier decisions do not carry over to v2.");
+  // And in "What was decided" it stands under its own heading, not under a v2 part.
+  const page = renderHtml(changed, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) });
+  const section = page.slice(page.indexOf('<section id="decided"'), page.indexOf("</section>", page.indexOf('<section id="decided"')));
+  assert.match(section, /<span class="line-id">Earlier versions<\/span>[\s\S]*Earlier: Approved on v1/);
+  assert.ok(!section.includes("777 pieces"), "no v2 line is named beside a v1 decision");
 });
