@@ -160,7 +160,8 @@ test("the page shows recorded decisions, escapes the note and stops saying recom
   const done = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
   assert.match(done, /class="status ok">DECIDED on v1/);
   assert.equal(done.match(/class="recorded ok"/g).length, 3);
-  assert.equal(done.match(/Change the answer/g).length, 3, "decided lines fold their answer lines away");
+  assert.ok(!/Change the answer|paste it back|class="reply"/.test(done), "the page asks for nothing to be copied or pasted");
+  assert.match(done, /<h2 id="decided-title">What was decided<\/h2>/);
   const markdown = renderMarkdown(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
   assert.match(markdown, /\*\*DECIDED on v1: L1 \$8\.50\/ea approved by Pat Reviewer/);
   assert.match(markdown, /### Decision recorded\n\nApproved on v1: \$8\.50\/ea, \$4,250\.00 for 500/);
@@ -197,6 +198,6 @@ test("the quote block lists P/N, Qty and Unit Price per part and the shared proc
   assert.match(after.text, /^P\/N: ABC-100 Rev\. B\nQty: 500\nUnit Price: \$0\.30\n/);
   const html = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir), quoteTemplate: "Opening line:\n\n{{parts}}\n\n{{process}}\n" });
   assert.match(html, /<section id="quote" class="hero"/);
-  assert.ok(html.indexOf('id="quote"') < html.indexOf('id="why"') && html.indexOf('id="why"') < html.indexOf('id="decision"') && html.indexOf('id="decision"') < html.indexOf('id="evidence"'), "the page reads quote, why, decision, evidence");
+  assert.ok(html.indexOf('id="quote"') < html.indexOf('id="why"') && html.indexOf('id="why"') < html.indexOf('id="decided"') && html.indexOf('id="decided"') < html.indexOf('id="evidence"'), "the page reads quote, why, what was decided, evidence");
   assert.match(html, /data-copy="Opening line:\n\nP\/N: ABC-100 Rev\. B\nQty: 500/);
 });
