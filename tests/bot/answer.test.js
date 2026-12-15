@@ -190,3 +190,37 @@ test("the same part under two processes is told apart wherever it is named", () 
   assert.ok(html.includes(` · option 2</dd>`), "the part's own details carry the same name");
   assert.ok(html.indexOf(name) > 0);
 });
+
+test("sent progress wins over every 'not sent' wording, whatever is recorded, and a correction still warns", () => {
+  const sentPage = (dir) => unfolded(renderHtml(v1, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE), progress: STEPS(true) }));
+  const partial = outputs();
+  answer(partial, `${CASE} v1 L1 approve ${l1.recommendation.preferred.unitPrice}`);
+  const whole = outputs();
+  for (const line of v1.lines) answer(whole, line.recommendation.preferred ? `${CASE} v1 ${line.lineId} approve ${line.recommendation.preferred.unitPrice}` : `${CASE} v1 ${line.lineId} alt 25.00 — priced by hand`);
+  const fixing = outputs();
+  answer(fixing, `${CASE} v1 L2 correct qty: 50, not 5000`);
+  for (const [name, dir] of [["partial", partial], ["whole", whole], ["fixing", fixing]]) {
+    const shown = sentPage(dir);
+    assert.ok(!/not sent|nothing has been sent|nothing is approved or sent/i.test(shown), name);
+    assert.match(shown, /<p class="hint quiet"><span>Sent [A-Z][a-z]{2} \d+, 2026\.<\/span><\/p>/, name);
+    assert.match(shown, /<span class="pill ok">Sent<\/span>/, name);
+  }
+  assert.match(sentPage(fixing), /A fact is being corrected\. Don&#39;t send this version again\.|A fact is being corrected\. Don't send this version again\./);
+  assert.match(sentPage(partial), /Partly decided: /);
+  assert.match(sentPage(whole), /Decided by Pat Reviewer, /);
+});
+
+test("the sent date is the local day, as on the board and the tracker", () => {
+  const at = "2026-12-15T02:00:00Z";
+  const steps = STEPS(true).map((step) => (step.key === "sent" ? { ...step, at } : step));
+  const local = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  assert.ok(unfolded(renderHtml(v1, { lifecycle: v1.lifecycle, progress: steps })).includes(`<span>Sent ${local}.</span>`));
+});
+
+test("an earlier version's decision is counted, never described with this version's part or quantity", () => {
+  const dir = outputs();
+  answer(dir, `${CASE} v1 L1 approve 8.5`);
+  const changed = { ...v1, inputsFingerprint: "fp-2", lifecycle: { ...v1.lifecycle, recommendationVersion: 2 }, lines: v1.lines.map((line) => (line.lineId === "L1" ? { ...line, request: { ...line.request, quantity: 777 } } : line)) };
+  const status = renderHtml(changed, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) }).match(/<p class="status[^>]*>([^<]*)<\/p>/)[1];
+  assert.equal(status, "A decision was recorded on v1. Earlier decisions do not carry over to v2.");
+});

@@ -150,7 +150,7 @@ test("the page shows recorded decisions, escapes the note and stops saying recom
   decide(dir, { lineId: "L1", choice: "approved", unitPrice: 8.5, note: "Hold <PO> price" });
   decide(dir, { lineId: "L2", choice: "approved", unitPrice: l2.recommendation.preferred.unitPrice });
   const partly = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
-  assert.match(partly, /class="status warn">PARTLY DECIDED on v1/);
+  assert.match(partly, /class="status warn">Partly decided: [^<]+ at \$8\.50 each, approved by Pat Reviewer/);
   assert.match(partly, /Still needs review: [^<]+, \d+ pieces?/);
   assert.doesNotMatch(partly.replace(/<details[\s\S]*?<\/details>/g, ""), /Still needs review: L\d/, "the page names the part, not the line id");
   assert.ok(partly.includes("Hold &lt;PO&gt; price"));
@@ -159,7 +159,7 @@ test("the page shows recorded decisions, escapes the note and stops saying recom
 
   decide(dir, { lineId: "L3", choice: "alternative", unitPrice: 25, note: "Priced by hand from the part in hand" });
   const done = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
-  assert.match(done, /class="status ok">DECIDED on v1/);
+  assert.match(done, /class="status ok">Decided by Pat Reviewer, [A-Z][a-z]{2} \d+, \d{4}\. Not sent yet; the quote goes out from your mailbox\./);
   assert.equal(done.match(/class="recorded ok"/g).length, 3);
   assert.ok(!/Change the answer|paste it back|class="reply"/.test(done), "the page asks for nothing to be copied or pasted");
   assert.match(done, /<h2 id="decided-title">What was decided<\/h2>/);
@@ -174,7 +174,7 @@ test("a newer version lists the earlier decision but asks for its own review", (
   const html = renderHtml(asVersion(2, "fp-2"), { lifecycle: saved(dir) });
   assert.match(html, /Suggested price\. Not sent yet\./);
   assert.ok(!html.includes("RECOMMENDATION ONLY") && !html.includes("First-pass"), "the page says it once, in plain words");
-  assert.match(html, /They do not carry over to v2/);
+  assert.match(html, /class="status warn">A decision was recorded on v1\. Earlier decisions do not carry over to v2\./);
   assert.match(html, /Earlier: Approved on v1/);
   assert.ok(!html.includes('class="recorded ok"'), "an earlier version's approval is never shown as this version's decision");
 });
@@ -184,7 +184,7 @@ test("a correction marks the version as not approvable", () => {
   decide(dir, { lineId: "L1", choice: "approved", unitPrice: 8.5 });
   decide(dir, { lineId: "L2", choice: "correction", note: "Quantity is 50, not 5000" });
   const html = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
-  assert.match(html, /class="status alert">CORRECTION REQUESTED on v1 \([^)<]+, \d+ pieces?\)/);
+  assert.match(html, /class="status alert">Correction requested on [^:<]+, \d+ pieces?: a fact is wrong/);
   assert.match(html, /class="recorded alert"/);
 });
 
