@@ -150,6 +150,7 @@ code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12p
 .confidence ul { margin:0; padding-left:var(--s5); display:grid; gap:2px; font-size:13px; color:var(--ink-2); }
 .confidence .chip { justify-self:start; }
 .hint { display:flex; gap:var(--s2); align-items:flex-start; font-size:13px; color:var(--warn); }
+.hint.quiet { color:var(--ink-3); }
 .quote-part { display:grid; gap:var(--s4); }
 .note.source { white-space:normal; } .note.source.dated { color:var(--ink-2); font-weight:600; }
 .po-total { margin:0; padding:var(--s3) var(--s4); border-radius:var(--radius); background:var(--surface-2); } .po-total.below b { color:var(--warn); }
@@ -158,8 +159,8 @@ code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12p
 .facts dt { font-size:12px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-3); padding-top:2px; }
 .facts dd { margin:0; min-width:0; overflow-wrap:anywhere; }
 .size-fact dd { display:grid; gap:var(--s1); justify-items:start; }
-.size-fact .dims { font-size:24px; font-weight:700; letter-spacing:-.02em; line-height:1.2; color:var(--ink); font-variant-numeric:tabular-nums; }
-.size-fact .dims small { font-size:15px; font-weight:600; color:var(--ink-2); letter-spacing:0; }
+.size-fact .dims { font-size:16px; font-weight:650; letter-spacing:0; line-height:1.3; color:var(--ink); font-variant-numeric:tabular-nums; }
+.size-fact .dims small { font-size:13px; font-weight:600; color:var(--ink-2); letter-spacing:0; }
 .size-fact .dims.unknown { font-size:17px; color:var(--warn); }
 .size-fact .dims-key { display:inline-flex; flex-wrap:wrap; align-items:center; gap:var(--s2); font-size:12px; color:var(--ink-3); }
 .size-fact .size-classes { display:flex; flex-wrap:wrap; gap:var(--s1) var(--s2); margin-top:var(--s1); }
@@ -173,6 +174,21 @@ th, td { text-align:left; padding:var(--s2) var(--s3); border-bottom:1px solid v
 th { font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--ink-3); }
 .tiers td { padding-top:var(--s3); padding-bottom:var(--s3); font-size:15px; }
 .tiers td.strong { font-weight:700; }
+/* The price is the point of the page: the largest figures on it. */
+.tiers td.price, .tiers td.strong { font-size:22px; font-weight:700; letter-spacing:-.01em; line-height:1.2; }
+.tiers td.price .note, .tiers td.strong .note { font-size:12px; font-weight:400; letter-spacing:0; }
+.tiers.many td.price, .tiers.many td.strong { font-size:17px; }
+.tiers td.part-cell { font-size:14px; text-align:left; overflow-wrap:anywhere; }
+.tiers.many tr.part-start td { border-top:1px solid var(--line); }
+@media (max-width:560px) {
+  /* On a phone each part's name takes its own line above its price. */
+  .tiers.many thead, .tiers.many td.col-state { display:none; }
+  .tiers.many tr { display:grid; grid-template-columns:auto 1fr 1fr; column-gap:var(--s3); border-top:1px solid var(--line); }
+  .tiers.many td { border:0; }
+  .tiers.many td.part-cell { grid-column:1 / -1; padding-bottom:0; }
+  .tiers.many td.part-cell:empty { display:none; }
+}
+.panel.part { display:grid; gap:var(--s4); }
 .unit { color:var(--ink-3); font-size:13px; }
 .state-inline { display:none; }
 .note { display:block; font-size:12px; font-weight:500; color:var(--ink-3); }

@@ -25,6 +25,17 @@ const plain = (text) => String(text).replace(/ \(Price Lab chain \(SQ5, SQ6 pend
 
 // Lines that describe the same part and process (quantity tiers)
 // share one story; only what differs per quantity is shown per line.
+// "12 pieces", not "12 EA"; any other unit is shown as written.
+const pieces = (quantity, uom) => (/^ea(ch)?$/i.test(String(uom || "")) ? `${quantity} ${Number(quantity) === 1 ? "piece" : "pieces"}` : `${quantity} ${uom}`);
+
+// The calculator's own wording, in the reader's words. Only for text shown on
+// the page before a fold is opened; the full working keeps the original.
+const plainWords = (text) => String(text)
+  .replace(/\bEnvelope L x W x H is required\.?/g, "the part's size (length, width, height) is needed.")
+  .replace(/\bEnvelope\b/g, "Size").replace(/\benvelope\b/g, "size");
+// "the 003-A, 12 pieces line", not "L1".
+const lineName = (line) => `${line.request.partNumber}, ${pieces(line.request.quantity, line.request.uom)}`;
+
 function groupLines(lines) {
   const groups = new Map();
   for (const line of lines) {
@@ -47,7 +58,7 @@ function stateOf(decision, view) {
   if (status.tone === "alert") return { tone: "alert", label: "Correction requested", status };
   if (status.tone === "ok") return { tone: "ok", label: "Approved · not sent", status };
   if (status.text.startsWith("PARTLY")) return { tone: "warn", label: "Partly decided", status };
-  return { tone: "warn", label: "Waiting on you", status };
+  return { tone: "warn", label: "Not sent yet", status };
 }
 
 // The reasoning in plain words, one short sentence per step. The method's own
@@ -67,7 +78,7 @@ function story(group, decision) {
     steps.push(["History", "No accepted price for this part from this customer in the last 12 months."]);
   }
   if (isBlocked(calc.sq2)) {
-    steps.push(["Size", `Can't price by size yet: ${calc.sq2.blocked[0]}`]);
+    steps.push(["Size", `Can't price by size yet: ${plainWords(calc.sq2.blocked[0])}`]);
   } else if (calc.sq2.source === "calculator") {
     const c = calc.sq2.components;
     const complexity = c.complexityKey !== "Standard" ? `, ${c.complexityKey.toLowerCase()} complexity${c.complexityReason ? ` (${c.complexityReason})` : ""}` : "";
@@ -94,10 +105,10 @@ function story(group, decision) {
   if (rec.preferred?.basis.startsWith("REPEAT-ACCEPTED")) steps.push(["Pick", `Hold the price ${customer} already accepted, ${usd(rec.preferred.unitPrice)}. The method alone gives ${usd(calc.sq5.settled)}.`]);
   const results = group.map((line) => {
     const p = line.recommendation.preferred;
-    if (!p) return `${line.request.quantity} ${line.request.uom}: no price — ${line.recommendation.uncalculated}`;
+    if (!p) return `${pieces(line.request.quantity, line.request.uom)}: no price — ${line.recommendation.uncalculated}`;
     return p.lotCharge != null
-      ? `${line.request.quantity} ${line.request.uom}: ${usd(p.unitPrice)} × ${line.request.quantity} = ${usd(p.extended)}, under the ${usd(p.lotCharge)} lot minimum, so ${usd(p.lotCharge)} total.`
-      : `${line.request.quantity} ${line.request.uom}: ${usd(p.unitPrice)} each, ${usd(p.extended)} total.`;
+      ? `${pieces(line.request.quantity, line.request.uom)}: ${usd(p.unitPrice)} × ${line.request.quantity} = ${usd(p.extended)}, under the ${usd(p.lotCharge)} lot minimum, so ${usd(p.lotCharge)} total.`
+      : `${pieces(line.request.quantity, line.request.uom)}: ${usd(p.unitPrice)} each, ${usd(p.extended)} total.`;
   });
   steps.push(["Result", results]);
   return steps;
@@ -121,9 +132,9 @@ function sizeFact(line) {
   const inferred = !team && !measured && (/\b(?:inferred|assumed|estimated|approx\w*|about)\b/i.test(drawnText || "") || flags.some((flag) => flag.startsWith("DIM:")));
   const classes = [parts.sizeKey, parts.weightKey, parts.complexityKey ? `${parts.complexityKey} complexity` : null].filter(Boolean);
   const main = envelope
-    ? `<span class="dims">${envelope.map(inches).join(" × ")}<small> in</small></span><span class="dims-key">L × W × H priced${inferred ? ' · <span class="chip warn">inferred, confirm on the print</span>' : ""}${measured ? ` · <span class="chip ok">measured at receiving, ${esc(measured[1])}</span>` : ""}${team ? ` · <span class="chip muted">from ${esc(team[1])}${team[2] ? `, ${esc(team[2])}` : ""}</span>` : ""}${disagreement ? ` · <span class="chip warn">disagrees: ${esc(disagreement)}</span>` : ""}</span>`
+    ? `<span class="dims">${envelope.map(inches).join(" × ")}<small> in</small></span><span class="dims-key">Size used for the price (L × W × H)${inferred ? ' · <span class="chip warn">estimated, confirm on the drawing</span>' : ""}${measured ? ` · <span class="chip ok">measured at receiving, ${esc(measured[1])}</span>` : ""}${team ? ` · <span class="chip muted">from ${esc(team[1])}${team[2] ? `, ${esc(team[2])}` : ""}</span>` : ""}${disagreement ? ` · <span class="chip warn">disagrees: ${esc(disagreement)}</span>` : ""}</span>`
     : `<span class="dims unknown">Size unknown</span><span class="dims-key">Needed to price. Read it off the drawing or ask the customer.</span>`;
-  return `<div class="size-fact"><dt>Size</dt><dd>${main}${classes.length ? `<span class="size-classes">${classes.map((item) => `<span class="chip muted">${esc(item)}</span>`).join("")}</span>` : ""}${drawnText ? `<span class="print-note">Print: ${esc(drawnText)}${drawn.source ? ` <span class="muted">· ${esc(drawn.source)}</span>` : ""}</span>` : ""}</dd></div>`;
+  return `<div class="size-fact"><dt>Size</dt><dd>${main}${classes.length ? `<span class="size-classes">${classes.map((item) => `<span class="chip muted">${esc(item)}</span>`).join("")}</span>` : ""}${drawnText ? `<span class="print-note">Drawing: ${esc(drawnText)}${drawn.source ? ` <span class="muted">· ${esc(drawn.source)}</span>` : ""}</span>` : ""}</dd></div>`;
 }
 
 // Wording in a pricing note that asks someone to decide or answer something.
@@ -145,9 +156,10 @@ export function markAsks(note) {
 function quoteSection(decision, view, groups, quote, state) {
   const byLine = new Map(quote.entries.map((entry) => [entry.lineId, entry]));
   const po = poTotal(decision, view);
+  const many = groups.length > 1;
   const blocks = groups.map((group) => {
     const request = group[0].request;
-    const rows = group.map((line) => {
+    const rows = group.map((line, index) => {
       const entry = byLine.get(line.lineId);
       const recorded = view.current.get(line.lineId);
       const decided = recorded && recorded.choice !== "correction" ? recorded : null;
@@ -155,20 +167,21 @@ function quoteSection(decision, view, groups, quote, state) {
       const extended = unit == null ? null : Math.round(unit * line.request.quantity * 100) / 100;
       const minimum = line.recommendation.lotMinimum?.minimum ?? null;
       const lot = extended != null && minimum != null && extended < minimum;
-      const chip = `<span class="chip ${entry.approved ? "ok" : "warn"}">${entry.approved ? `${ICON.check}approved` : "not approved"}</span>`;
+      const chip = entry.approved ? `<span class="chip ok">${ICON.check}approved</span>` : "";
       const source = entry.source ? `<span class="note source${entry.source.kind === "method" ? "" : " dated"}">${esc(entry.source.text)}</span>` : "";
-      return `<tr><td class="num">${line.request.quantity} <span class="unit">${esc(line.request.uom)}</span></td><td class="num">${usd(unit)}${source}</td><td class="num strong">${usd(lot ? minimum : extended)}${lot ? `<span class="note">lot minimum</span>` : ""}<span class="state-inline">${chip}</span></td><td class="col-state">${chip}</td></tr>`;
+      const name = many ? `<td class="part-cell">${index === 0 ? `<b>${esc(request.partNumber)}${esc(revSuffix(request))}</b>` : ""}</td>` : "";
+      return `<tr${many && index === 0 ? ' class="part-start"' : ""}>${name}<td class="num">${esc(pieces(line.request.quantity, line.request.uom))}</td><td class="num price">${usd(unit)}${source}</td><td class="num strong">${usd(lot ? minimum : extended)}${lot ? `<span class="note">lot minimum</span>` : ""}<span class="state-inline">${chip}</span></td><td class="col-state">${chip}</td></tr>`;
     }).join("");
-    return `<div class="quote-part">
-      <dl class="facts">
-        <div><dt>P/N</dt><dd class="strong">${esc(request.partNumber)}${esc(revSuffix(request))}</dd></div>
+    return {
+      rows,
+      part: `<dl class="facts">
+        <div><dt>Part</dt><dd class="strong">${esc(request.partNumber)}${esc(revSuffix(request))}</dd></div>
         ${sizeFact(group[0])}
         ${request.material?.value ? `<div><dt>Material</dt><dd>${esc(request.material.value)}</dd></div>` : ""}
         <div><dt>Process</dt><dd>${esc(request.process.verbatim)}</dd></div>
-      </dl>
-      <div class="scroll"><table class="tiers"><thead><tr><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Total</th><th class="col-state">State</th></tr></thead><tbody>${rows}</tbody></table></div>
-    </div>`;
-  }).join("");
+      </dl>`,
+    };
+  });
 
   const seen = new Set();
   const checks = decision.lines.flatMap((line) => summarizeLine(line, decision).checks)
@@ -181,28 +194,34 @@ function quoteSection(decision, view, groups, quote, state) {
   const written = [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []))].slice(0, 3);
   const notes = checks.map((item) => { const at = item.indexOf(": "); return { label: item.slice(0, at), ...markAsks(item.slice(at + 2)) }; });
   const asked = notes.reduce((sum, note) => sum + note.count, 0);
-  const checklist = `${asked ? `<div class="send-block"><h3>Needs your answer</h3><p>The pricing notes ask for a decision in ${asked} place${asked === 1 ? "" : "s"}. ${asked === 1 ? "It is" : "They are"} marked in the full notes below.</p></div>` : ""}
-    ${written.length ? `<div class="send-block"><h3>Check before sending</h3><ul class="short-checks">${written.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}
-    ${notes.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${notes.length}</span></summary>${notes.map((note) => `<p class="full-note"><b>${esc(note.label)}</b> ${note.html}</p>`).join("")}</details>` : ""}`;
+  const acts = `${asked ? `<div class="send-block"><h3>Needs your answer</h3><p>The pricing notes ask for a decision in ${asked} place${asked === 1 ? "" : "s"}. ${asked === 1 ? "It is" : "They are"} marked in the full notes below.</p></div>` : ""}
+    ${written.length ? `<div class="send-block"><h3>Check before sending</h3><ul class="short-checks">${written.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}`;
+  const notesFold = `${notes.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${notes.length}</span></summary>${notes.map((note) => `<p class="full-note"><b>${esc(note.label)}</b> ${note.html}</p>`).join("")}</details>` : ""}`;
 
   const confidence = caseConfidence(decision.lines, view);
   const reasons = reasonsText(confidence.weakest);
   const tone = { High: "ok", Medium: "warn", Low: "alert" }[confidence.level];
-  return `<section id="quote" class="hero${quote.allApproved ? " approved" : ""}" aria-labelledby="quote-title">
+  const notSent = quote.allApproved ? "" : `<p class="hint${state.tone === "alert" ? "" : " quiet"}">${state.tone === "alert" ? `${ICON.alert}<span>A fact is being corrected. Don't send this version.</span>` : "<span>Suggested price. Not sent yet.</span>"}</p>`;
+  const html = `<section id="quote" class="hero${quote.allApproved ? " approved" : ""}" aria-labelledby="quote-title">
     <div class="hero-head">
-      <div><p class="eyebrow">${quote.allApproved ? "Ready to send" : "Suggested quote"}</p><h2 id="quote-title">Quote</h2></div>
-      ${copyButton(quote.text, "Copy quote", "primary")}
+      <div><h2 id="quote-title">Price</h2></div>
+      ${copyButton(quote.text, "Copy quote", quote.allApproved ? "primary" : "ghost")}
     </div>
+    <div class="quote-part"><div class="scroll"><table class="tiers${many ? " many" : ""}"><thead><tr>${many ? "<th>Part</th>" : ""}<th class="num">Qty</th><th class="num">Each</th><th class="num">Total</th><th class="col-state"></th></tr></thead><tbody>${blocks.map((block) => block.rows).join("")}</tbody></table></div></div>
+    ${po ? `<p class="po-total${po.below ? " below" : ""}"><b>${usd(po.charge)}</b> ${esc(po.text.replace(/ \(((?:L\d+(?:, )?)+) not priced\)/, (_, ids) => { const n = ids.split(", ").length; return ` (${n} line${n === 1 ? "" : "s"} not priced)`; }))} The lot minimum is for the entire PO, not per line.</p>` : ""}
+    ${notSent}
     <div class="confidence ${tone}">
       <span class="chip ${tone}">Confidence: ${confidence.level}</span>
       ${reasons.length ? `<ul>${reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
-      ${confidence.lines.length > 1 && new Set(confidence.lines.map((item) => item.level)).size > 1 ? `<p class="muted small">Weakest line: ${esc(confidence.weakest.lineId)}.</p>` : ""}
+      ${confidence.lines.length > 1 && new Set(confidence.lines.map((item) => item.level)).size > 1 ? `<p class="muted small">Weakest: ${esc(lineName(decision.lines.find((line) => line.lineId === confidence.weakest.lineId) || decision.lines[0]))}.</p>` : ""}
     </div>
-    ${quote.allApproved ? "" : `<p class="hint">${ICON.alert}<span>${state.tone === "alert" ? "A fact is being corrected. Don't send this version." : "Not approved yet."}</span></p>`}
-    ${blocks}
-    ${po ? `<p class="po-total${po.below ? " below" : ""}"><b>${usd(po.charge)}</b> ${esc(po.text)} The lot minimum is for the entire PO, not per line.</p>` : ""}
-    ${checklist}
+    ${acts}
   </section>`;
+  const part = `<section id="part" class="panel part" aria-labelledby="part-title">
+    <h2 id="part-title">${groups.length > 1 ? "The parts" : "The part"}</h2>
+    ${blocks.map((block) => block.part).join("")}
+  </section>`;
+  return { html, part, notesFold };
 }
 
 function whySection(decision, groups) {
@@ -219,7 +238,7 @@ function whySection(decision, groups) {
         ${flags.length ? `<div class="callout warn">${ICON.alert}<div><b>Worth knowing</b><ul>${flags.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div></div>` : ""}
         <details class="fold"><summary>${ICON.chevron}Facts and the math behind it</summary>
           <dl class="card facts">${card}</dl>
-          ${group.map((line) => `<h4>${esc(line.lineId)} · ${line.request.quantity} ${esc(line.request.uom)}</h4><ol class="math">${methodPath(line).map((step) => `<li>${esc(step)}</li>`).join("")}</ol>`).join("")}
+          ${group.map((line) => `<h4>${esc(line.lineId)} · ${esc(pieces(line.request.quantity, line.request.uom))}</h4><ol class="math">${methodPath(line).map((step) => `<li>${esc(step)}</li>`).join("")}</ol>`).join("")}
           ${checks.length ? `<p class="muted small">Assumptions in the method: ${esc(checks.join("; "))}</p>` : ""}
         </details>
       </div>`;
@@ -238,7 +257,7 @@ function decidedSection(decision, view) {
     const earlier = view.earlier.filter((entry) => entry.lineId === line.lineId).map((entry) => `<p class="earlier">Earlier: ${esc(plain(describeDecision(entry)))} It does not apply to this version.</p>`).join("");
     if (!recorded && !reviews && !earlier) return "";
     return `<div class="decision-row">
-      <div class="decision-line"><span class="line-id">${esc(line.lineId)}</span><span>${line.request.quantity} ${esc(line.request.uom)}</span></div>
+      <div class="decision-line"><span class="line-id">${esc(line.request.partNumber)}</span><span>${esc(pieces(line.request.quantity, line.request.uom))}</span></div>
       <div class="decision-body">
         ${recorded ? `<div class="recorded ${decided ? "ok" : "alert"}">${decided ? ICON.check : ICON.alert}<p>${esc(plain(describeDecision(recorded, line.recommendation.lotMinimum?.minimum)))}</p></div>` : ""}
         ${reviews}${earlier}
@@ -273,7 +292,7 @@ function calcBlock(line) {
       ? (calc.masterSq2 && !isBlocked(calc.masterSq2) ? [`<tr><td>PriceGPT master SQ2 (reference only)</td><td class="num">${usd(calc.masterSq2.price)}</td><td class="num">${usd(calc.masterSq2.price * line.request.quantity)}</td><td>per-cavity charges; not used (ruling calculator-volume-v1)</td></tr>`] : [])
       : isBlocked(online) ? [] : [`<tr><td>Online calculator (reference)</td><td class="num">${usd(online.price)}</td><td class="num">${usd(online.price * line.request.quantity)}</td><td>${esc(online.method)}; no commercial rounding</td></tr>`]).join("");
   const steps = calc.sq3.steps.map((step) => `<tr><td>${esc(step.step)}</td><td>${esc(step.router)}</td><td>${esc(step.class)}</td><td class="num">${step.minutes}</td><td>${esc(step.basis)}</td></tr>`).join("");
-  return `<h4>${esc(line.lineId)} · ${line.request.quantity} ${esc(line.request.uom)}</h4>
+  return `<h4>${esc(line.lineId)} · ${esc(pieces(line.request.quantity, line.request.uom))}</h4>
     <div class="scroll"><table><thead><tr><th>Option</th><th class="num">Unit</th><th class="num">Total</th><th>Basis</th></tr></thead><tbody>${options}</tbody></table></div>
     <p class="calc-title">Volume · ${esc(calc.sq2.method)} — <b>${isBlocked(calc.sq2) ? "blocked" : usd(calc.sq2.price)}</b></p><ul class="trace">${list(calc.sq2.trace?.length ? calc.sq2.trace : calc.sq2.blocked)}</ul><p class="muted small">${esc((calc.sq2.flags || []).join(" · "))}</p>${calc.sq2Sensitivity.length ? `<p class="small">Sensitivity: ${sensitivity(calc.sq2Sensitivity)}</p>` : ""}
     <p class="calc-title">Labor · ${esc(calc.sq3.method)} — <b>${isBlocked(calc.sq3) ? "blocked" : usd(calc.sq3.price)}</b>${calc.sq3.handsOnPrice != null ? ` · hands-on <b>${usd(calc.sq3.handsOnPrice)}</b>` : ""} <span class="chip muted">estimate · confidence ${esc(calc.sq3.confidence || "—")}</span></p>
@@ -294,7 +313,7 @@ function otherCustomers(line, fold) {
   return fold("Other customers, same part number", items.length, `<div class="scroll"><table><thead><tr><th>Date</th><th>Customer</th><th>Source</th><th class="num">Qty</th><th class="num">Unit</th><th>Use</th></tr></thead><tbody>${rows}</tbody></table></div>`);
 }
 
-function evidenceSection(decision, groups) {
+function evidenceSection(decision, groups, notesFold = "") {
   const fresh = decision.freshness;
   const db = fresh.database.current;
   const fold = (title, count, body) => `<details class="fold"><summary>${ICON.chevron}${esc(title)}${count != null ? ` <span class="count">${count}</span>` : ""}</summary>${body}</details>`;
@@ -306,7 +325,7 @@ function evidenceSection(decision, groups) {
     return `${groups.length > 1 ? `<h3>${esc(request.partNumber)}</h3>` : ""}
       ${fold("Price history", first.history.timeline.length, historyTable(first))}
       ${jobs ? fold("Job cross-check", first.history.jobs.length, `<div class="scroll"><table><thead><tr><th>Job</th><th>First date</th><th>Sources</th><th>Prices</th></tr></thead><tbody>${jobs}</tbody></table></div>`) : ""}
-      ${fold("Calculations and options", group.length, group.map(calcBlock).join(""))}
+      ${fold("Every calculation", group.length, group.map(calcBlock).join(""))}
       ${fold("Request facts", null, `<ul class="plain"><li>Drawing ${esc(request.drawing.number)} Rev. ${esc(request.drawing.revision)} ${esc(request.drawing.title)}. ${esc(request.drawing.caveat)}</li><li>Size: ${esc(sizeWithSource(request.drawing.dimensions))}</li><li>Material: ${esc(request.material.value)} — ${esc(request.material.source)}</li><li>Packaging: ${esc(request.packaging.requirement)}</li></ul>`)}
       ${otherCustomers(first, fold)}
       ${fold("Emails considered", first.history.email.evidence.length, `<ul class="plain">${emails}</ul>`)}`;
@@ -318,12 +337,13 @@ function evidenceSection(decision, groups) {
       <li>Invoices: ${esc(fresh.invoices.fileName)} ${esc(fresh.invoices.dateMin)}…${esc(fresh.invoices.dateMax)}. ${esc(fresh.invoices.note)}</li>
       <li>Price Lab package ${esc(fresh.rules.priceLab.capturedAt)}; calculator ${esc(fresh.rules.onlineCalculator.sha256.slice(0, 12))}.</li>
     </ul><h4>Not checked / gaps</h4><ul class="plain">${(fresh.email.gaps ?? []).map((gap) => `<li>${esc(gap)}</li>`).join("")}</ul>`;
+  const FILECODES = `<p class="muted small">Generated ${esc(decision.generatedAt)} · inputs ${esc(decision.inputsFingerprint.slice(0, 16))} · v${decision.lifecycle.recommendationVersion}${decision.lifecycle.supersedes ? ` supersedes v${decision.lifecycle.supersedes}` : ""} · private working file; keep inside QPC.</p>`;
   return `<section id="evidence" class="panel" aria-labelledby="evidence-title">
-    <h2 id="evidence-title">Evidence</h2>
-    <p class="muted">Everything the price rests on, with sources. Folded until you need it.</p>
+    <h2 id="evidence-title">The full working</h2>
+    <p class="muted">Everything behind the price, with sources. Folded until you need it.</p>
+    ${notesFold}
     ${perGroup}
-    ${fold("Freshness and gaps", (fresh.email.gaps ?? []).length, freshness)}
-    <p class="muted small">Generated ${esc(decision.generatedAt)} · inputs ${esc(decision.inputsFingerprint.slice(0, 16))} · v${decision.lifecycle.recommendationVersion}${decision.lifecycle.supersedes ? ` supersedes v${decision.lifecycle.supersedes}` : ""} · private working file; keep inside QPC.</p>
+    ${fold("What was searched, and what was not", (fresh.email.gaps ?? []).length, `${freshness}${FILECODES}`)}
   </section>`;
 }
 
@@ -346,6 +366,14 @@ export function renderHtml(decision, { lifecycle, now = new Date(), quoteTemplat
   const waiting = businessDaysSince(decision.rfq.initiatedAt, now);
   const title = groups.length === 1 ? `${first.partNumber}${revSuffix(first)}` : `${groups.length} parts`;
   const decided = decidedSection(decision, view);
+  const quoteParts = quoteSection(decision, view, groups, quote, state);
+  // The page's own steps: a price is read from the quote that goes out, so there
+  // is no "your decision" step to wait on here.
+  const steps = (progress || []).filter((step) => step.key !== "decided" || step.done).map((step) => (step.key === "asked" ? { ...step, label: "Asked" } : step.key === "sent" ? { ...step, label: "Sent", pending: "Not sent yet" } : step));
+  // The standing "recommendation only" sentence is said once, quietly, beside the
+  // price. Anything else the status carries (an earlier decision, a correction) stays.
+  const statusText = (decision.status && state.status.text.startsWith(decision.status) ? state.status.text.slice(decision.status.length) : state.status.text).trim();
+  const quantities = [...new Set(decision.lines.map((line) => pieces(line.request.quantity, line.request.uom)))].join(" / ");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -363,27 +391,28 @@ ${PAGE_STYLE}
     <div class="who"><span class="customer">${esc(decision.customer.name)}</span><span class="sep">·</span><span>${esc(rfqRef)}</span></div>
     <span class="pill ${state.tone}">${esc(state.label)}</span>
   </div>
-  <nav class="tabs" aria-label="Sections"><a href="#quote">Quote</a><a href="#why">Why</a>${decided ? `<a href="#decided">Decided</a>` : ""}<a href="#evidence">Evidence</a></nav>
+  <nav class="tabs" aria-label="Sections"><a href="#quote">Price</a><a href="#why">Why</a><a href="#part">${groups.length > 1 ? "Parts" : "Part"}</a>${decided ? `<a href="#decided">Decided</a>` : ""}<a href="#evidence">Full working</a></nav>
 </header>
 <main>
   <div class="intro">
-    <p class="eyebrow">First-pass pricing · v${decision.lifecycle.recommendationVersion}</p>
     <h1>${esc(title)}</h1>
-    <p class="subtitle">${esc(first.description || "")}${first.description ? " · " : ""}${decision.lines.map((line) => `${line.request.quantity}`).join(" / ")} ${esc(first.uom)}</p>
+    <p class="subtitle">${esc(first.description || "")}${first.description && groups.length === 1 ? " · " : ""}${groups.length === 1 ? esc(quantities) : ""}</p>
     <ul class="meta">
       <li>Asked ${day(decision.rfq.initiatedAt)}</li>
+      ${mail?.due ? `<li>Due ${day(mail.due)}</li>` : ""}
       ${decision.rfq.latestAskAt && decision.rfq.latestAskAt !== decision.rfq.initiatedAt ? `<li>Chased ${day(decision.rfq.latestAskAt)}</li>` : ""}
       ${waiting != null ? `<li class="${waiting >= 2 ? "late" : ""}">${waiting} business day${waiting === 1 ? "" : "s"} waiting</li>` : ""}
       <li>From ${esc(decision.rfq.initiatedBy)}</li>
     </ul>
-    ${progressHtml(progress)}
+    ${progressHtml(steps)}
     ${mailLinks(mail)}
-    <p class="status ${state.status.tone}">${esc(state.status.text)}</p>
+    ${statusText ? `<p class="status ${state.status.tone}">${esc(statusText)}</p>` : ""}
   </div>
-  ${quoteSection(decision, view, groups, quote, state)}
+  ${quoteParts.html}
   ${whySection(decision, groups)}
+  ${quoteParts.part}
   ${decided}
-  ${evidenceSection(decision, groups)}
+  ${evidenceSection(decision, groups, quoteParts.notesFold)}
 </main>
 <div class="toast" role="status" aria-live="polite">${ICON.check}<span>Copied to clipboard</span></div>
 <script>

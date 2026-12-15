@@ -171,7 +171,8 @@ test("a newer version lists the earlier decision but asks for its own review", (
   const dir = outputsWith([1, "fp-1"], [2, "fp-2"]);
   decide(dir, { lineId: "L1", choice: "approved", unitPrice: 8.5 });
   const html = renderHtml(asVersion(2, "fp-2"), { lifecycle: saved(dir) });
-  assert.match(html, /class="status warn">RECOMMENDATION ONLY/);
+  assert.match(html, /Suggested price\. Not sent yet\./);
+  assert.ok(!html.includes("RECOMMENDATION ONLY") && !html.includes("First-pass"), "the page says it once, in plain words");
   assert.match(html, /They do not carry over to v2/);
   assert.match(html, /Earlier: Approved on v1/);
   assert.ok(!html.includes('class="recorded ok"'), "an earlier version's approval is never shown as this version's decision");

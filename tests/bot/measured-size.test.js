@@ -23,10 +23,11 @@ test("a size measured at receiving is shown as such and is not 'inferred'", () =
   assert.ok(l3.calculations.sq2.flags.includes("DIM: MEASURED AT RECEIVING (WO 1234, 2026-05-11)"));
   assert.ok(!l3.calculations.sq2.flags.some((flag) => String(flag).startsWith("DIM DISAGREES")));
   const html = renderHtml(decision, { lifecycle: decision.lifecycle });
-  const start = html.indexOf('<div class="size-fact">', html.indexOf("12 × 1.625 × 1.25") - 400);
+  const start = html.lastIndexOf('<div class="size-fact">', html.indexOf('<span class="dims">12 × 1.625 × 1.25'));
+  assert.ok(start > 0);
   const block = html.slice(start, html.indexOf("</div>", start));
   assert.match(block, /measured at receiving, WO 1234, 2026-05-11/);
-  assert.doesNotMatch(block, /inferred, confirm on the print/);
+  assert.doesNotMatch(block, /estimated, confirm on the drawing/);
   const grade = lineConfidence(l3);
   assert.ok(grade.factors.some((factor) => factor.label === "Dimensions" && /measured at receiving/.test(factor.text)));
   assert.ok(RULINGS.some((ruling) => ruling.id === "measured-size-v1"));

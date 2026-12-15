@@ -57,7 +57,8 @@ test("a case takes its weakest line's grade, and the page and Markdown show it w
   assert.equal(grade.weakest.lineId, "L3");
   const html = renderHtml(v1);
   assert.match(html, /<span class="chip alert">Confidence: Low<\/span>/);
-  assert.match(html, /Weakest line: L3\./);
+  assert.match(html, /Weakest: [^<]+, \d+ pieces?\./);
+  assert.ok(!html.includes("Weakest line: L3"));
   assert.match(html, /<a class="back" href="CLAUDE-DECISIONS-OPEN\.html"[^>]*>.*All RFQs/, "every price page links back to the board");
   assert.doesNotMatch(html, /class="mail-links"/, "no email buttons without links");
   assert.match(html, /<div class="size-fact"><dt>Size<\/dt><dd>(<span class="dims">[\d.]+ × [\d.]+ × [\d.]+<small> in<\/small><\/span>|<span class="dims unknown">Size unknown<\/span>)/, "each part shows its size up front, or says it is unknown");
