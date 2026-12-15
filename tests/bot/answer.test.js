@@ -147,3 +147,116 @@ test("an open card shows the pricing step's short checks, at most three, and not
   assert.deepEqual(none.cases[0].sendChecks, []);
   assert.ok(!renderBoard(none).includes('class="send-checks"'));
 });
+
+const STEPS = (sent) => [
+  { key: "asked", label: "RFQ in", done: true, at: "2026-09-24T10:00:00Z" },
+  { key: "priced", label: "Priced", done: true, at: "2026-09-24T11:00:00Z" },
+  { key: "decided", label: "Decided", done: false, pending: "Your decision" },
+  { key: "sent", label: "Quote sent", done: sent, at: sent ? "2026-09-25T15:00:00Z" : null, pending: "Quote sent" },
+];
+const unfolded = (html) => html.replace(/<style>[\s\S]*?<\/style>|<script>[\s\S]*?<\/script>/g, "").replace(/<details[\s\S]*?<\/details>/g, "");
+
+test("the price page leads with one line and the price, then the math, the part, where it stands, the full working", () => {
+  const html = renderHtml(v1, { lifecycle: v1.lifecycle, mail: { due: "2026-10-02", rfq: "https://mail.example/rfq" }, progress: STEPS(false) });
+  const at = (text) => html.indexOf(text);
+  for (const id of ['id="quote"', 'id="why"', 'id="part"', 'id="standing"', 'id="evidence"']) assert.ok(at(id) > 0, id);
+  assert.ok(at('id="quote"') < at('id="why"') && at('id="why"') < at('id="part"') && at('id="part"') < at('id="standing"') && at('id="standing"') < at('id="evidence"'));
+  // Nothing but the lead line stands between the title and the price section.
+  const lead = html.slice(at("<h1>"), at('<section id="quote"'));
+  assert.match(lead, /<p class="subtitle">Acme [^<]* · due Oct 2, 2026[^<]*<\/p>/);
+  assert.ok(!lead.includes('class="tracker"') && !lead.includes('class="meta"') && !lead.includes("Open RFQ email") && !lead.includes('class="status'));
+  assert.ok(at('class="tiers') < at('class="size-fact"') && at('class="tiers') < at('class="confidence'), "the price comes before the part's size and the confidence box");
+  assert.ok(at('id="quote"') < at("Open RFQ email") && at("Open RFQ email") < at('class="tiers'), "the email button sits in the price head");
+  assert.match(html, />Asked<[\s\S]*>Priced<[\s\S]*>Send the quote</);
+  const shown = unfolded(html);
+  for (const gone of ["Your decision", "First-pass", "RECOMMENDATION ONLY", "not approved", " EA<", "inferred, confirm on the print", ">Evidence<", 'class="pill']) assert.ok(!shown.includes(gone), gone);
+  assert.equal(shown.split("Not sent yet").length - 1, 1, "said once");
+  assert.ok(at('id="evidence"') < at("Generated "), "file codes are inside the full working");
+});
+
+test("a quote the board has seen sent never reads as not sent", () => {
+  const html = renderHtml(v1, { lifecycle: v1.lifecycle, progress: STEPS(true) });
+  const shown = unfolded(html);
+  assert.ok(!shown.includes("Not sent yet") && !shown.includes("Send the quote"));
+  assert.match(shown, /<span class="pill ok">Sent<\/span>/);
+  assert.match(shown, /<p class="hint quiet"><span>Sent Sep 25, 2026\.<\/span><\/p>/);
+});
+
+test("the same part under two processes is told apart wherever it is named", () => {
+  const twin = { ...v1.lines[0], lineId: "L9", request: { ...v1.lines[0].request, process: { ...v1.lines[0].request.process, verbatim: "A second, different process" } } };
+  const both = { ...v1, lines: [...v1.lines, twin] };
+  const html = renderHtml(both, { lifecycle: v1.lifecycle });
+  assert.ok(html.includes(" · option 1</b>") && html.includes(" · option 2</b>"), "price rows");
+  assert.ok(html.includes(" · option 2</dd>"), "the part's own details carry the same name");
+  // Approve one of the two: the status and the record say which.
+  const dir = outputs();
+  fs.writeFileSync(path.join(dir, `CLAUDE-DECISION-${CASE}-v1.json`), JSON.stringify(both));
+  answer(dir, `${CASE} v1 L9 approve ${twin.recommendation.preferred.unitPrice}`);
+  const decided = renderHtml(both, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) });
+  const status = decided.match(/<p class="status[^>]*>([^<]*)<\/p>/)[1];
+  assert.match(status, /^Partly decided: [^;]* · option 2, \d+ pieces? at /);
+  assert.match(status, /Still needs review: [^;]* · option 1, /);
+  assert.match(decided, /<span class="line-id">[^<]* · option 2, \d+ pieces?<\/span>/);
+});
+
+test("sent progress wins over every 'not sent' wording, whatever is recorded, and a correction still warns", () => {
+  const sentPage = (dir) => unfolded(renderHtml(v1, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE), progress: STEPS(true) }));
+  const partial = outputs();
+  answer(partial, `${CASE} v1 L1 approve ${l1.recommendation.preferred.unitPrice}`);
+  const whole = outputs();
+  for (const line of v1.lines) answer(whole, line.recommendation.preferred ? `${CASE} v1 ${line.lineId} approve ${line.recommendation.preferred.unitPrice}` : `${CASE} v1 ${line.lineId} alt 25.00 — priced by hand`);
+  const fixing = outputs();
+  answer(fixing, `${CASE} v1 L2 correct qty: 50, not 5000`);
+  for (const [name, dir] of [["partial", partial], ["whole", whole], ["fixing", fixing]]) {
+    const shown = sentPage(dir);
+    assert.ok(!/not sent|nothing has been sent|nothing is approved or sent/i.test(shown), name);
+    assert.match(shown, /<p class="hint quiet"><span>Sent [A-Z][a-z]{2} \d+, 2026\.<\/span><\/p>/, name);
+    assert.match(shown, /<span class="pill ok">Sent<\/span>/, name);
+  }
+  assert.match(sentPage(fixing), /A fact is being corrected\. Don&#39;t send this version again\.|A fact is being corrected\. Don't send this version again\./);
+  assert.match(sentPage(partial), /Partly decided: /);
+  assert.match(sentPage(whole), /Decided by Pat Reviewer, /);
+});
+
+test("the sent date is the local day, as on the board and the tracker", () => {
+  const at = "2026-12-15T02:00:00Z";
+  const steps = STEPS(true).map((step) => (step.key === "sent" ? { ...step, at } : step));
+  const local = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  assert.ok(unfolded(renderHtml(v1, { lifecycle: v1.lifecycle, progress: steps })).includes(`<span>Sent ${local}.</span>`));
+});
+
+test("an earlier version's decision is counted, never described with this version's part or quantity", () => {
+  const dir = outputs();
+  answer(dir, `${CASE} v1 L1 approve 8.5`);
+  const changed = { ...v1, inputsFingerprint: "fp-2", lifecycle: { ...v1.lifecycle, recommendationVersion: 2 }, lines: v1.lines.map((line) => (line.lineId === "L1" ? { ...line, request: { ...line.request, quantity: 777 } } : line)) };
+  const status = renderHtml(changed, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) }).match(/<p class="status[^>]*>([^<]*)<\/p>/)[1];
+  assert.equal(status, "A decision was recorded on v1. Earlier decisions do not carry over to v2.");
+  // And in "What was decided" it stands under its own heading, not under a v2 part.
+  const page = renderHtml(changed, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE) });
+  const section = page.slice(page.indexOf('<section id="decided"'), page.indexOf("</section>", page.indexOf('<section id="decided"')));
+  assert.match(section, /<span class="line-id">Earlier versions<\/span>[\s\S]*Earlier: Approved on v1/);
+  assert.ok(!section.includes("777 pieces"), "no v2 line is named beside a v1 decision");
+});
+
+test("whatever is recorded, the status sits under the price and sending is mentioned exactly once", () => {
+  const partial = outputs();
+  answer(partial, `${CASE} v1 L1 approve ${l1.recommendation.preferred.unitPrice}`);
+  const whole = outputs();
+  for (const line of v1.lines) answer(whole, line.recommendation.preferred ? `${CASE} v1 ${line.lineId} approve ${line.recommendation.preferred.unitPrice}` : `${CASE} v1 ${line.lineId} alt 25.00 — priced by hand`);
+  const fixing = outputs();
+  answer(fixing, `${CASE} v1 L2 correct qty: 50, not 5000`);
+  for (const [name, dir, times] of [["none", outputs(), 1], ["partial", partial, 1], ["whole", whole, 1], ["fixing", fixing, 0]]) {
+    const html = renderHtml(v1, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE), progress: STEPS(false) });
+    const shown = unfolded(html);
+    assert.equal((shown.match(/not sent|nothing has been sent|nothing is approved or sent/gi) || []).length, times, name);
+    const lead = html.slice(html.indexOf("<h1>"), html.indexOf('<section id="quote"'));
+    assert.ok(!lead.includes('class="status'), `${name}: nothing but the lead line above the price`);
+    if (name !== "none") assert.ok(html.indexOf('class="tiers') < html.indexOf('class="status'), `${name}: the status follows the price`);
+  }
+});
+
+test("a long part name wraps inside the 'What was decided' heading column", () => {
+  const html = renderHtml(v1);
+  assert.match(html, /\.decision-row \{ display:grid; grid-template-columns:minmax\(0,200px\) minmax\(0,1fr\);/);
+  assert.match(html, /\.line-id \{[^}]*min-width:0; overflow-wrap:anywhere; \}/);
+});
