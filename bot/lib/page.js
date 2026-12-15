@@ -71,10 +71,10 @@ const localDay = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "sh
 
 // The page's own status line, built from the recorded entries rather than from
 // the shared text: it names the part and quantity instead of a line id, and it
-// never says "not sent" once the board has seen the quote go out. A decision on
+// says nothing about sending (the price section says that once). A decision on
 // an earlier version is counted, not described: this version's lines may have
 // changed since. Markdown and stored records keep the shared wording.
-function stateOf(decision, view, sent = false) {
+function stateOf(decision, view) {
   const version = decision.lifecycle.recommendationVersion;
   const tone = displayStatus(decision, view).tone;
   const lineName = lineNamer(decision);
@@ -85,15 +85,15 @@ function stateOf(decision, view, sent = false) {
     return { tone: "warn", label: "Not sent yet", status: { tone, text } };
   }
   const corrections = current.filter((item) => item.entry.choice === "correction");
-  if (corrections.length) return { tone: "alert", label: "Correction requested", status: { tone, text: `Correction requested on ${corrections.map((item) => lineName(item.line)).join("; ")}: a fact is wrong, so this version cannot be approved. Correct the case file and rebuild.${sent ? "" : " Nothing is approved or sent."}` } };
+  if (corrections.length) return { tone: "alert", label: "Correction requested", status: { tone, text: `Correction requested on ${corrections.map((item) => lineName(item.line)).join("; ")}: a fact is wrong, so this version cannot be approved. Correct the case file and rebuild.` } };
   const open = decision.lines.filter((line) => !view.current.get(line.lineId));
   if (open.length) {
     const summary = current.map((item) => `${lineName(item.line)} at ${usd(item.entry.unitPrice)} each, ${item.entry.choice} by ${item.entry.decidedBy}`).join("; ");
-    return { tone: "warn", label: "Partly decided", status: { tone, text: `Partly decided: ${summary}. Still needs review: ${open.map(lineName).join("; ")}.${sent ? "" : " Nothing has been sent."}` } };
+    return { tone: "warn", label: "Partly decided", status: { tone, text: `Partly decided: ${summary}. Still needs review: ${open.map(lineName).join("; ")}.` } };
   }
   const names = [...new Set(current.map((item) => item.entry.decidedBy))].join(" and ");
   const when = current.map((item) => item.entry.decidedAt).sort().at(-1);
-  return { tone: "ok", label: "Approved · not sent", status: { tone, text: `Decided by ${names}, ${localDay(when)}.${sent ? "" : " Not sent yet; the quote goes out from your mailbox."}` } };
+  return { tone: "ok", label: "Approved", status: { tone, text: `Decided by ${names}, ${localDay(when)}.` } };
 }
 
 // The reasoning in plain words, one short sentence per step. The method's own
@@ -237,10 +237,15 @@ function quoteSection(decision, view, groups, quote, state) {
   const confidence = caseConfidence(decision.lines, view);
   const reasons = reasonsText(confidence.weakest);
   const tone = { High: "ok", Medium: "warn", Low: "alert" }[confidence.level];
-  // A correction warning and the dated "Sent" stand side by side when both are true.
-  const notSent = `${state.tone === "alert" ? `<p class="hint">${ICON.alert}<span>A fact is being corrected. Don't send this version${state.sent ? " again" : ""}.</span></p>` : ""}${
-    state.sent ? `<p class="hint quiet"><span>Sent${state.sent.at ? ` ${localDay(state.sent.at)}` : ""}.</span></p>`
-    : quote.allApproved || state.tone === "alert" ? "" : `<p class="hint quiet"><span>Suggested price. Not sent yet.</span></p>`}`;
+  // Under the price, in this order: a correction warning, what has been recorded,
+  // and one line on sending. Sending is mentioned nowhere else on the page.
+  const correcting = state.tone === "alert" ? `<p class="hint">${ICON.alert}<span>A fact is being corrected. Don't send this version${state.sent ? " again" : ""}.</span></p>` : "";
+  const recorded = state.status.text ? `<p class="status ${state.status.tone}">${esc(state.status.text)}</p>` : "";
+  const delivery = state.sent ? `Sent${state.sent.at ? ` ${localDay(state.sent.at)}` : ""}.`
+    : state.tone === "alert" ? ""
+    : quote.allApproved ? "Not sent yet; the quote goes out from your mailbox."
+    : "Suggested price. Not sent yet.";
+  const notSent = `${correcting}${recorded}${delivery ? `<p class="hint quiet"><span>${delivery}</span></p>` : ""}`;
   const html = `<section id="quote" class="hero${quote.allApproved ? " approved" : ""}" aria-labelledby="quote-title">
     <div class="hero-head">
       <div><h2 id="quote-title">Price</h2></div>
@@ -405,7 +410,7 @@ function mailLinks(mail) {
 export function renderHtml(decision, { lifecycle, now = new Date(), quoteTemplate = null, mail = null, progress = null } = {}) {
   const view = lifecycleView(decision, lifecycle);
   const sentStep = (progress || []).find((step) => step.key === "sent" && step.done);
-  const state = stateOf(decision, view, Boolean(sentStep));
+  const state = stateOf(decision, view);
   const groups = groupLines(decision.lines);
   const quote = quoteSummary(decision, view, { template: quoteTemplate });
   const first = decision.lines[0].request;
@@ -421,7 +426,6 @@ export function renderHtml(decision, { lifecycle, now = new Date(), quoteTemplat
   // The page's own steps: a price is read from the quote that goes out, so there
   // is no "your decision" step to wait on here.
   const steps = (progress || []).filter((step) => step.key !== "decided" || step.done).map((step) => (step.key === "asked" ? { ...step, label: "Asked" } : step.key === "sent" ? { ...step, label: "Sent", pending: "Send the quote" } : step));
-  const statusText = state.status.text;
   const quantities = [...new Set(decision.lines.map((line) => pieces(line.request.quantity, line.request.uom)))].join(" / ");
   const lead = [decision.customer.name, groups.length === 1 ? first.description : null, groups.length === 1 ? quantities : null, mail?.due ? `due ${day(mail.due)}` : null, waiting >= 2 && !sentStep ? `waiting ${waiting} business days` : null].filter(Boolean).join(" · ");
   return `<!doctype html>
@@ -447,7 +451,6 @@ ${PAGE_STYLE}
   <div class="intro">
     <h1>${esc(title)}</h1>
     <p class="subtitle">${esc(lead)}</p>
-    ${statusText ? `<p class="status ${state.status.tone}">${esc(statusText)}</p>` : ""}
   </div>
   ${quoteParts.html}
   ${whySection(decision, groups)}

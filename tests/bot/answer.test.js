@@ -164,7 +164,7 @@ test("the price page leads with one line and the price, then the math, the part,
   // Nothing but the lead line stands between the title and the price section.
   const lead = html.slice(at("<h1>"), at('<section id="quote"'));
   assert.match(lead, /<p class="subtitle">Acme [^<]* · due Oct 2, 2026[^<]*<\/p>/);
-  assert.ok(!lead.includes('class="tracker"') && !lead.includes('class="meta"') && !lead.includes("Open RFQ email"));
+  assert.ok(!lead.includes('class="tracker"') && !lead.includes('class="meta"') && !lead.includes("Open RFQ email") && !lead.includes('class="status'));
   assert.ok(at('class="tiers') < at('class="size-fact"') && at('class="tiers') < at('class="confidence'), "the price comes before the part's size and the confidence box");
   assert.ok(at('id="quote"') < at("Open RFQ email") && at("Open RFQ email") < at('class="tiers'), "the email button sits in the price head");
   assert.match(html, />Asked<[\s\S]*>Priced<[\s\S]*>Send the quote</);
@@ -236,4 +236,21 @@ test("an earlier version's decision is counted, never described with this versio
   const section = page.slice(page.indexOf('<section id="decided"'), page.indexOf("</section>", page.indexOf('<section id="decided"')));
   assert.match(section, /<span class="line-id">Earlier versions<\/span>[\s\S]*Earlier: Approved on v1/);
   assert.ok(!section.includes("777 pieces"), "no v2 line is named beside a v1 decision");
+});
+
+test("whatever is recorded, the status sits under the price and sending is mentioned exactly once", () => {
+  const partial = outputs();
+  answer(partial, `${CASE} v1 L1 approve ${l1.recommendation.preferred.unitPrice}`);
+  const whole = outputs();
+  for (const line of v1.lines) answer(whole, line.recommendation.preferred ? `${CASE} v1 ${line.lineId} approve ${line.recommendation.preferred.unitPrice}` : `${CASE} v1 ${line.lineId} alt 25.00 — priced by hand`);
+  const fixing = outputs();
+  answer(fixing, `${CASE} v1 L2 correct qty: 50, not 5000`);
+  for (const [name, dir, times] of [["none", outputs(), 1], ["partial", partial, 1], ["whole", whole, 1], ["fixing", fixing, 0]]) {
+    const html = renderHtml(v1, { lifecycle: readLifecycle(lifecyclePath(dir, CASE), CASE), progress: STEPS(false) });
+    const shown = unfolded(html);
+    assert.equal((shown.match(/not sent|nothing has been sent|nothing is approved or sent/gi) || []).length, times, name);
+    const lead = html.slice(html.indexOf("<h1>"), html.indexOf('<section id="quote"'));
+    assert.ok(!lead.includes('class="status'), `${name}: nothing but the lead line above the price`);
+    if (name !== "none") assert.ok(html.indexOf('class="tiers') < html.indexOf('class="status'), `${name}: the status follows the price`);
+  }
 });

@@ -159,7 +159,8 @@ test("the page shows recorded decisions, escapes the note and stops saying recom
 
   decide(dir, { lineId: "L3", choice: "alternative", unitPrice: 25, note: "Priced by hand from the part in hand" });
   const done = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
-  assert.match(done, /class="status ok">Decided by Pat Reviewer, [A-Z][a-z]{2} \d+, \d{4}\. Not sent yet; the quote goes out from your mailbox\./);
+  assert.match(done, /class="status ok">Decided by Pat Reviewer, [A-Z][a-z]{2} \d+, \d{4}\.<\/p>/);
+  assert.match(done, /<p class="hint quiet"><span>Not sent yet; the quote goes out from your mailbox\.<\/span><\/p>/);
   assert.equal(done.match(/class="recorded ok"/g).length, 3);
   assert.ok(!/Change the answer|paste it back|class="reply"/.test(done), "the page asks for nothing to be copied or pasted");
   assert.match(done, /<h2 id="decided-title">What was decided<\/h2>/);
