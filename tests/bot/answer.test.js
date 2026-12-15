@@ -131,3 +131,19 @@ test("the page keeps what to act on short and folds the long pricing notes away 
   const quiet = renderHtml({ ...v1, lines: [{ ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: "Size read from the drawing." } } }] });
   assert.ok(!quiet.includes("Needs your answer"));
 });
+
+test("an open card shows the pricing step's short checks, at most three, and nothing when a record has none", () => {
+  const withChecks = (checks) => {
+    const dir = tempDir("qpc-checks-");
+    const lines = v1.lines.map((line, index) => (index === 0 ? { ...line, request: { ...line.request, drawing: { ...(line.request.drawing || {}), checks } } } : line));
+    fs.writeFileSync(path.join(dir, `CLAUDE-DECISION-${CASE}-v1.json`), JSON.stringify({ ...v1, lines }));
+    return buildBoard({ outputsDir: dir, now: new Date("2026-09-28T16:00:00Z") });
+  };
+  const board = withChecks(["Size came from the email <not> a drawing; confirm it.", "Second.", "Second.", "Third.", "Fourth.", "", 7]);
+  assert.deepEqual(board.cases[0].sendChecks, ["Size came from the email <not> a drawing; confirm it.", "Second.", "Third."]);
+  const html = renderBoard(board);
+  assert.match(html, /<div class="send-checks"><h4>Check before sending<\/h4><ul><li>Size came from the email &lt;not&gt; a drawing; confirm it\.<\/li><li>Second\.<\/li><li>Third\.<\/li><\/ul><\/div>/);
+  const none = withChecks(undefined);
+  assert.deepEqual(none.cases[0].sendChecks, []);
+  assert.ok(!renderBoard(none).includes('class="send-checks"'));
+});

@@ -540,6 +540,8 @@ export function buildBoard({ outputsDir, monitorStatePath, storeDir = null, last
       })),
       partNumbers,
       confidence: (() => { const grade = caseConfidence(decision.lines, view); return { level: grade.level, reasons: reasonsText(grade.weakest) }; })(),
+      // The pricing step's own short checks (at most three), for the card.
+      sendChecks: [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []).filter((item) => typeof item === "string" && item.trim()))].slice(0, 3),
       value: potentialValue(decision, view),
       feedback: lifecycle.entries.filter((entry) => entry.type === "method-review" || entry.choice === "correction").map((entry) => ({ ...entry, caseId })),
       events: caseEvents({ caseId, version, decision, lifecycle, monitor, sent, mailSent: mail?.sent }),
@@ -1076,6 +1078,7 @@ function caseCard(kase, now) {
     ${group === "facts" ? `<p class="parts">${partsSummary(kase)}</p>${factsTemplates(kase)}${kase.files ? `<p class="files-note">${ICON.attach}<span>The missing facts may be in ${kase.files.names.length === 1 ? "this file" : `these ${kase.files.names.length} files`}: ${kase.files.names.map((name) => `<b>${esc(name)}</b>`).join(", ")}</span></p>` : ""}` : linesTable(kase)}
     ${notes.map((note) => `<p class="hint">${ICON.alert}<span>${note}</span></p>`).join("")}
     ${checks.map((note) => `<p class="hint quiet">${ICON.check}<span>${note}</span></p>`).join("")}
+    ${open && kase.sendChecks?.length ? `<div class="send-checks"><h4>Check before sending</h4><ul>${kase.sendChecks.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}
     ${mailRow(kase.email)}
     <div class="card-foot">
       <label class="done-check above"><input type="checkbox" class="done-box" aria-label="Mark ${esc(kase.customer)} done"><span>Done</span></label>
@@ -1449,6 +1452,8 @@ h1.summary a { color:var(--ink); text-decoration:none; border-bottom:1px solid v
 h1.summary a:hover { border-bottom-color:currentColor; }
 h1.summary .n-ready b { color:var(--gold-text); } h1.summary .n-facts b { color:var(--warn); }
 .hint.quiet { color:var(--ink-3); }
+.send-checks h4 { margin:0 0 var(--s1); font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-3); font-weight:650; }
+.send-checks ul { margin:0; padding-left:var(--s5); display:grid; gap:2px; font-size:14px; color:var(--ink); }
 h1.summary .chasing-now, h1.summary .orders-now { color:var(--warn); border-bottom-color:color-mix(in srgb, var(--warn) 40%, transparent); }
 table.chase tr.urgent td:first-child { box-shadow:inset 3px 0 0 var(--alert); }
 .warn-text { color:var(--warn); font-weight:600; }
