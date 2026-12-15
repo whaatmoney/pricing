@@ -36,6 +36,19 @@ const plainWords = (text) => String(text)
 // "the 003-A, 12 pieces line", not "L1".
 const lineName = (line) => `${line.request.partNumber}, ${pieces(line.request.quantity, line.request.uom)}`;
 
+// One readable name per priced group. The same part asked for under two
+// processes is "… · option 1" and "… · option 2" everywhere it is named, so a
+// price row can always be matched to its process.
+function groupNames(groups) {
+  const base = groups.map((group) => `${group[0].request.partNumber}${revSuffix(group[0].request)}`);
+  const seen = new Map();
+  return base.map((name) => {
+    if (base.filter((other) => other === name).length === 1) return name;
+    seen.set(name, (seen.get(name) || 0) + 1);
+    return `${name} · option ${seen.get(name)}`;
+  });
+}
+
 function groupLines(lines) {
   const groups = new Map();
   for (const line of lines) {
@@ -157,7 +170,8 @@ function quoteSection(decision, view, groups, quote, state) {
   const byLine = new Map(quote.entries.map((entry) => [entry.lineId, entry]));
   const po = poTotal(decision, view);
   const many = groups.length > 1;
-  const blocks = groups.map((group) => {
+  const names = groupNames(groups);
+  const blocks = groups.map((group, at) => {
     const request = group[0].request;
     const rows = group.map((line, index) => {
       const entry = byLine.get(line.lineId);
@@ -169,13 +183,13 @@ function quoteSection(decision, view, groups, quote, state) {
       const lot = extended != null && minimum != null && extended < minimum;
       const chip = entry.approved ? `<span class="chip ok">${ICON.check}approved</span>` : "";
       const source = entry.source ? `<span class="note source${entry.source.kind === "method" ? "" : " dated"}">${esc(entry.source.text)}</span>` : "";
-      const name = many ? `<td class="part-cell">${index === 0 ? `<b>${esc(request.partNumber)}${esc(revSuffix(request))}</b>` : ""}</td>` : "";
+      const name = many ? `<td class="part-cell">${index === 0 ? `<b>${esc(names[at])}</b>` : ""}</td>` : "";
       return `<tr${many && index === 0 ? ' class="part-start"' : ""}>${name}<td class="num">${esc(pieces(line.request.quantity, line.request.uom))}</td><td class="num price">${usd(unit)}${source}</td><td class="num strong">${usd(lot ? minimum : extended)}${lot ? `<span class="note">lot minimum</span>` : ""}<span class="state-inline">${chip}</span></td><td class="col-state">${chip}</td></tr>`;
     }).join("");
     return {
       rows,
       part: `<dl class="facts">
-        <div><dt>Part</dt><dd class="strong">${esc(request.partNumber)}${esc(revSuffix(request))}</dd></div>
+        <div><dt>Part</dt><dd class="strong">${esc(names[at])}</dd></div>
         ${sizeFact(group[0])}
         ${request.material?.value ? `<div><dt>Material</dt><dd>${esc(request.material.value)}</dd></div>` : ""}
         <div><dt>Process</dt><dd>${esc(request.process.verbatim)}</dd></div>
@@ -201,12 +215,15 @@ function quoteSection(decision, view, groups, quote, state) {
   const confidence = caseConfidence(decision.lines, view);
   const reasons = reasonsText(confidence.weakest);
   const tone = { High: "ok", Medium: "warn", Low: "alert" }[confidence.level];
-  const notSent = quote.allApproved ? "" : `<p class="hint${state.tone === "alert" ? "" : " quiet"}">${state.tone === "alert" ? `${ICON.alert}<span>A fact is being corrected. Don't send this version.</span>` : "<span>Suggested price. Not sent yet.</span>"}</p>`;
+  const notSent = state.tone === "alert" ? `<p class="hint">${ICON.alert}<span>A fact is being corrected. Don't send this version.</span></p>`
+    : state.sent ? `<p class="hint quiet"><span>Sent${state.sent.at ? ` ${day(state.sent.at)}` : ""}.</span></p>`
+    : quote.allApproved ? "" : `<p class="hint quiet"><span>Suggested price. Not sent yet.</span></p>`;
   const html = `<section id="quote" class="hero${quote.allApproved ? " approved" : ""}" aria-labelledby="quote-title">
     <div class="hero-head">
       <div><h2 id="quote-title">Price</h2></div>
-      ${copyButton(quote.text, "Copy quote", quote.allApproved ? "primary" : "ghost")}
+      <div class="hero-actions">${state.mailLinks || ""}${copyButton(quote.text, "Copy quote", quote.allApproved && !state.sent ? "primary" : "ghost")}</div>
     </div>
+    ${state.filesList || ""}
     <div class="quote-part"><div class="scroll"><table class="tiers${many ? " many" : ""}"><thead><tr>${many ? "<th>Part</th>" : ""}<th class="num">Qty</th><th class="num">Each</th><th class="num">Total</th><th class="col-state"></th></tr></thead><tbody>${blocks.map((block) => block.rows).join("")}</tbody></table></div></div>
     ${po ? `<p class="po-total${po.below ? " below" : ""}"><b>${usd(po.charge)}</b> ${esc(po.text.replace(/ \(((?:L\d+(?:, )?)+) not priced\)/, (_, ids) => { const n = ids.split(", ").length; return ` (${n} line${n === 1 ? "" : "s"} not priced)`; }))} The lot minimum is for the entire PO, not per line.</p>` : ""}
     ${notSent}
@@ -227,13 +244,13 @@ function quoteSection(decision, view, groups, quote, state) {
 function whySection(decision, groups) {
   return `<section id="why" class="panel" aria-labelledby="why-title">
     <h2 id="why-title">How we got this price</h2>
-    ${groups.map((group) => {
+    ${groups.map((group, at) => {
       const first = group[0];
       const flags = summarizeLine(first, decision).flags;
       const card = reviewCard(first, decision).filter((row) => !row.steps).map((row) => `<div><dt>${esc(row.label)}</dt><dd>${esc(row.value)}${row.source ? `<span class="source">${esc(row.source)}</span>` : ""}</dd></div>`).join("");
       const checks = assumptions(first);
       return `<div class="why-group">
-        ${groups.length > 1 ? `<h3>${esc(first.request.partNumber)}${esc(revSuffix(first.request))}</h3>` : ""}
+        ${groups.length > 1 ? `<h3>${esc(groupNames(groups)[at])}</h3>` : ""}
         <ol class="story">${story(group, decision).map(([tag, text]) => `<li><span class="tag">${esc(tag)}</span><span>${Array.isArray(text) ? text.map((item) => `<span class="result">${esc(item)}</span>`).join("") : esc(text)}</span></li>`).join("")}</ol>
         ${flags.length ? `<div class="callout warn">${ICON.alert}<div><b>Worth knowing</b><ul>${flags.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div></div>` : ""}
         <details class="fold"><summary>${ICON.chevron}Facts and the math behind it</summary>
@@ -349,11 +366,11 @@ function evidenceSection(decision, groups, notesFold = "") {
 
 // The RFQ email and the newest message in its thread, as the board links them.
 function mailLinks(mail) {
-  if (!mail?.rfq && !mail?.latest && !mail?.files) return "";
+  if (!mail?.rfq && !mail?.latest && !mail?.files) return { list: "", buttons: "" };
   const files = mail.files ? `<a class="btn ghost" href="${esc(mail.files.href)}" target="_blank" rel="noopener" title="${esc(`${mail.files.from}, ${String(mail.files.at).slice(0, 10)}`)}">${ICON.attach}Attachments (${mail.files.names.length})${mail.files.owner ? ` · ${esc(mail.files.owner)} only` : ""} ${ICON.external}</a>` : "";
   const list = mail.files ? `<p class="files-list">In ${esc(mail.files.from)}'s email: ${mail.files.names.map((name) => `<b>${esc(name)}</b>`).join(", ")}</p>` : "";
   const latest = mail.latest ? `<a class="btn ghost" href="${esc(mail.latest.href)}" target="_blank" rel="noopener" title="Newest message in the thread${mail.latest.actor ? `, from ${esc(mail.latest.actor)}` : ""}, ${esc(String(mail.latest.at).slice(0, 10))}">Latest reply${mail.latest.owner ? ` · ${esc(mail.latest.owner)} only` : ""} ${ICON.external}</a>` : "";
-  return `<p class="mail-links">${mail.rfq ? `<a class="btn ghost" href="${esc(mail.rfq)}" target="_blank" rel="noopener">Open RFQ email${mail.rfqOwner ? ` · ${esc(mail.rfqOwner)} only` : ""} ${ICON.external}</a>` : ""}${files}${latest}</p>${list}`;
+  return { list, buttons: `${mail.rfq ? `<a class="btn ghost" href="${esc(mail.rfq)}" target="_blank" rel="noopener">Open RFQ email${mail.rfqOwner ? ` · ${esc(mail.rfqOwner)} only` : ""} ${ICON.external}</a>` : ""}${files}${latest}` };
 }
 
 export function renderHtml(decision, { lifecycle, now = new Date(), quoteTemplate = null, mail = null, progress = null } = {}) {
@@ -366,14 +383,22 @@ export function renderHtml(decision, { lifecycle, now = new Date(), quoteTemplat
   const waiting = businessDaysSince(decision.rfq.initiatedAt, now);
   const title = groups.length === 1 ? `${first.partNumber}${revSuffix(first)}` : `${groups.length} parts`;
   const decided = decidedSection(decision, view);
-  const quoteParts = quoteSection(decision, view, groups, quote, state);
+  const sentStep = (progress || []).find((step) => step.key === "sent" && step.done);
+  const links = mailLinks(mail);
+  const quoteParts = quoteSection(decision, view, groups, quote, { ...state, sent: sentStep ? { at: sentStep.at || null } : null, mailLinks: links.buttons, filesList: links.list });
+  // "L2" means nothing to a reader: name the part and quantity instead.
+  const named = (text) => text.replace(/\bL\d+\b/g, (id) => { const line = decision.lines.find((item) => item.lineId === id); return line ? lineName(line) : id; });
+  // The badge repeats nothing the page already says: it shows only for a state
+  // worth a flag (sent, approved, partly decided, a correction).
+  const pill = sentStep ? { tone: "ok", label: "Sent" } : state.label === "Not sent yet" ? null : state;
   // The page's own steps: a price is read from the quote that goes out, so there
   // is no "your decision" step to wait on here.
-  const steps = (progress || []).filter((step) => step.key !== "decided" || step.done).map((step) => (step.key === "asked" ? { ...step, label: "Asked" } : step.key === "sent" ? { ...step, label: "Sent", pending: "Not sent yet" } : step));
+  const steps = (progress || []).filter((step) => step.key !== "decided" || step.done).map((step) => (step.key === "asked" ? { ...step, label: "Asked" } : step.key === "sent" ? { ...step, label: "Sent", pending: "Send the quote" } : step));
   // The standing "recommendation only" sentence is said once, quietly, beside the
   // price. Anything else the status carries (an earlier decision, a correction) stays.
   const statusText = (decision.status && state.status.text.startsWith(decision.status) ? state.status.text.slice(decision.status.length) : state.status.text).trim();
   const quantities = [...new Set(decision.lines.map((line) => pieces(line.request.quantity, line.request.uom)))].join(" / ");
+  const lead = [decision.customer.name, groups.length === 1 ? first.description : null, groups.length === 1 ? quantities : null, mail?.due ? `due ${day(mail.due)}` : null, waiting >= 2 && !sentStep ? `waiting ${waiting} business days` : null].filter(Boolean).join(" · ");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -389,28 +414,29 @@ ${PAGE_STYLE}
   <div class="topbar-inner">
     <a class="back" href="${BOARD_FILE}" title="Back to the board">${ICON.chevron}<span>All RFQs</span></a>
     <div class="who"><span class="customer">${esc(decision.customer.name)}</span><span class="sep">·</span><span>${esc(rfqRef)}</span></div>
-    <span class="pill ${state.tone}">${esc(state.label)}</span>
+    ${pill ? `<span class="pill ${pill.tone}">${esc(pill.label)}</span>` : ""}
   </div>
   <nav class="tabs" aria-label="Sections"><a href="#quote">Price</a><a href="#why">Why</a><a href="#part">${groups.length > 1 ? "Parts" : "Part"}</a>${decided ? `<a href="#decided">Decided</a>` : ""}<a href="#evidence">Full working</a></nav>
 </header>
 <main>
   <div class="intro">
     <h1>${esc(title)}</h1>
-    <p class="subtitle">${esc(first.description || "")}${first.description && groups.length === 1 ? " · " : ""}${groups.length === 1 ? esc(quantities) : ""}</p>
-    <ul class="meta">
-      <li>Asked ${day(decision.rfq.initiatedAt)}</li>
-      ${mail?.due ? `<li>Due ${day(mail.due)}</li>` : ""}
-      ${decision.rfq.latestAskAt && decision.rfq.latestAskAt !== decision.rfq.initiatedAt ? `<li>Chased ${day(decision.rfq.latestAskAt)}</li>` : ""}
-      ${waiting != null ? `<li class="${waiting >= 2 ? "late" : ""}">${waiting} business day${waiting === 1 ? "" : "s"} waiting</li>` : ""}
-      <li>From ${esc(decision.rfq.initiatedBy)}</li>
-    </ul>
-    ${progressHtml(steps)}
-    ${mailLinks(mail)}
-    ${statusText ? `<p class="status ${state.status.tone}">${esc(statusText)}</p>` : ""}
+    <p class="subtitle">${esc(lead)}</p>
+    ${statusText ? `<p class="status ${state.status.tone}">${esc(named(statusText))}</p>` : ""}
   </div>
   ${quoteParts.html}
   ${whySection(decision, groups)}
   ${quoteParts.part}
+  <section id="standing" class="panel standing" aria-labelledby="standing-title">
+    <h2 id="standing-title">Where it stands</h2>
+    ${progressHtml(steps)}
+    <ul class="meta">
+      <li>Asked ${day(decision.rfq.initiatedAt)}</li>
+      ${decision.rfq.latestAskAt && decision.rfq.latestAskAt !== decision.rfq.initiatedAt ? `<li>Chased ${day(decision.rfq.latestAskAt)}</li>` : ""}
+      ${waiting && !sentStep ? `<li class="${waiting >= 2 ? "late" : ""}">${waiting} business day${waiting === 1 ? "" : "s"} waiting</li>` : ""}
+      <li>From ${esc(decision.rfq.initiatedBy)}</li>
+    </ul>
+  </section>
   ${decided}
   ${evidenceSection(decision, groups, quoteParts.notesFold)}
 </main>

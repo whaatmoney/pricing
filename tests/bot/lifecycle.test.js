@@ -151,7 +151,8 @@ test("the page shows recorded decisions, escapes the note and stops saying recom
   decide(dir, { lineId: "L2", choice: "approved", unitPrice: l2.recommendation.preferred.unitPrice });
   const partly = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
   assert.match(partly, /class="status warn">PARTLY DECIDED on v1/);
-  assert.match(partly, /Still needs review: L3/);
+  assert.match(partly, /Still needs review: [^<]+, \d+ pieces?/);
+  assert.doesNotMatch(partly.replace(/<details[\s\S]*?<\/details>/g, ""), /Still needs review: L\d/, "the page names the part, not the line id");
   assert.ok(partly.includes("Hold &lt;PO&gt; price"));
   assert.ok(!partly.includes("<PO>"));
   assert.ok(!partly.includes("RECOMMENDATION ONLY"));
@@ -183,7 +184,7 @@ test("a correction marks the version as not approvable", () => {
   decide(dir, { lineId: "L1", choice: "approved", unitPrice: 8.5 });
   decide(dir, { lineId: "L2", choice: "correction", note: "Quantity is 50, not 5000" });
   const html = renderHtml(asVersion(1, "fp-1"), { lifecycle: saved(dir) });
-  assert.match(html, /class="status alert">CORRECTION REQUESTED on v1 \(L2\)/);
+  assert.match(html, /class="status alert">CORRECTION REQUESTED on v1 \([^)<]+, \d+ pieces?\)/);
   assert.match(html, /class="recorded alert"/);
 });
 

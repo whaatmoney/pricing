@@ -148,24 +148,45 @@ test("an open card shows the pricing step's short checks, at most three, and not
   assert.ok(!renderBoard(none).includes('class="send-checks"'));
 });
 
-test("the price page leads with the price, then the math, then the part, then the full working", () => {
-  const html = renderHtml(v1, { lifecycle: v1.lifecycle, mail: { due: "2026-10-02" }, progress: [
-    { key: "asked", label: "RFQ in", done: true, at: "2026-09-24T10:00:00Z" },
-    { key: "priced", label: "Priced", done: true, at: "2026-09-24T11:00:00Z" },
-    { key: "decided", label: "Decided", done: false, pending: "Your decision" },
-    { key: "sent", label: "Quote sent", done: false, pending: "Quote sent" },
-  ] });
+const STEPS = (sent) => [
+  { key: "asked", label: "RFQ in", done: true, at: "2026-09-24T10:00:00Z" },
+  { key: "priced", label: "Priced", done: true, at: "2026-09-24T11:00:00Z" },
+  { key: "decided", label: "Decided", done: false, pending: "Your decision" },
+  { key: "sent", label: "Quote sent", done: sent, at: sent ? "2026-09-25T15:00:00Z" : null, pending: "Quote sent" },
+];
+const unfolded = (html) => html.replace(/<style>[\s\S]*?<\/style>|<script>[\s\S]*?<\/script>/g, "").replace(/<details[\s\S]*?<\/details>/g, "");
+
+test("the price page leads with one line and the price, then the math, the part, where it stands, the full working", () => {
+  const html = renderHtml(v1, { lifecycle: v1.lifecycle, mail: { due: "2026-10-02", rfq: "https://mail.example/rfq" }, progress: STEPS(false) });
   const at = (text) => html.indexOf(text);
-  for (const id of ['id="quote"', 'id="why"', 'id="part"', 'id="evidence"']) assert.ok(at(id) > 0, id);
-  assert.ok(at('id="quote"') < at('id="why"') && at('id="why"') < at('id="part"') && at('id="part"') < at('id="evidence"'));
-  assert.ok(at('class="tiers"') < at('class="size-fact"'), "the price comes before the part's size");
-  assert.ok(at('class="tiers"') < at('class="confidence'), "and before the confidence box");
-  assert.match(html, /<li>Due Oct 2, 2026<\/li>/);
-  assert.match(html, />Asked<[\s\S]*>Priced<[\s\S]*>Not sent yet</);
-  // What shows before any fold is opened carries none of the tool's own terms.
-  const shown = html.replace(/<details[\s\S]*?<\/details>/g, "");
-  for (const gone of ["Your decision", "First-pass", "RECOMMENDATION ONLY", "not approved", " EA<", "inferred, confirm on the print", ">Evidence<"]) assert.ok(!shown.includes(gone), gone);
-  assert.equal(html.split("Not sent yet.").length - 1, 1, "said once on the page body");
-  assert.ok(at('id="evidence"') < at("Full notes from pricing") || !html.includes("Full notes from pricing"), "the long notes sit in the full working");
+  for (const id of ['id="quote"', 'id="why"', 'id="part"', 'id="standing"', 'id="evidence"']) assert.ok(at(id) > 0, id);
+  assert.ok(at('id="quote"') < at('id="why"') && at('id="why"') < at('id="part"') && at('id="part"') < at('id="standing"') && at('id="standing"') < at('id="evidence"'));
+  // Nothing but the lead line stands between the title and the price section.
+  const lead = html.slice(at("<h1>"), at('<section id="quote"'));
+  assert.match(lead, /<p class="subtitle">Acme [^<]* · due Oct 2, 2026[^<]*<\/p>/);
+  assert.ok(!lead.includes('class="tracker"') && !lead.includes('class="meta"') && !lead.includes("Open RFQ email"));
+  assert.ok(at('class="tiers') < at('class="size-fact"') && at('class="tiers') < at('class="confidence'), "the price comes before the part's size and the confidence box");
+  assert.ok(at('id="quote"') < at("Open RFQ email") && at("Open RFQ email") < at('class="tiers'), "the email button sits in the price head");
+  assert.match(html, />Asked<[\s\S]*>Priced<[\s\S]*>Send the quote</);
+  const shown = unfolded(html);
+  for (const gone of ["Your decision", "First-pass", "RECOMMENDATION ONLY", "not approved", " EA<", "inferred, confirm on the print", ">Evidence<", 'class="pill']) assert.ok(!shown.includes(gone), gone);
+  assert.equal(shown.split("Not sent yet").length - 1, 1, "said once");
   assert.ok(at('id="evidence"') < at("Generated "), "file codes are inside the full working");
+});
+
+test("a quote the board has seen sent never reads as not sent", () => {
+  const html = renderHtml(v1, { lifecycle: v1.lifecycle, progress: STEPS(true) });
+  const shown = unfolded(html);
+  assert.ok(!shown.includes("Not sent yet") && !shown.includes("Send the quote"));
+  assert.match(shown, /<span class="pill ok">Sent<\/span>/);
+  assert.match(shown, /<p class="hint quiet"><span>Sent Sep 25, 2026\.<\/span><\/p>/);
+});
+
+test("the same part under two processes is told apart wherever it is named", () => {
+  const twin = { ...v1.lines[0], lineId: "L9", request: { ...v1.lines[0].request, process: { ...v1.lines[0].request.process, verbatim: "A second, different process" } } };
+  const html = renderHtml({ ...v1, lines: [...v1.lines, twin] }, { lifecycle: v1.lifecycle });
+  const name = `${v1.lines[0].request.partNumber}`;
+  assert.ok(html.includes(" · option 1</b>") && html.includes(" · option 2</b>"), "price rows");
+  assert.ok(html.includes(` · option 2</dd>`), "the part's own details carry the same name");
+  assert.ok(html.indexOf(name) > 0);
 });

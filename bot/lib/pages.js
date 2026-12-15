@@ -27,7 +27,7 @@ export function refreshPages({ outputsDir, board, quoteTemplate = null, now = ne
   const updated = [];
   for (const kase of board.cases) {
     try {
-      const { changed } = writePage({ outputsDir, caseId: kase.caseId, version: kase.version, quoteTemplate, mail: { due: kase.open ? kase.dueDate || null : null, rfq: kase.rfqLink || null, rfqOwner: kase.rfqOwner || null, latest: kase.latestLink || null, files: kase.files || null }, progress: kase.progress, now, markdown: false });
+      const { changed } = writePage({ outputsDir, caseId: kase.caseId, version: kase.version, quoteTemplate, mail: { due: kase.dueDate || null, rfq: kase.rfqLink || null, rfqOwner: kase.rfqOwner || null, latest: kase.latestLink || null, files: kase.files || null }, progress: kase.progress, now, markdown: false });
       if (changed) updated.push(kase.page);
     } catch (error) {
       onError(kase.caseId, error);
