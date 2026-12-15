@@ -79,7 +79,8 @@ test("answer lines on the page parse back into the same decisions", () => {
   assert.equal(approveAllLine(priced), `${CASE} v1 all approve 8.50/${l2.recommendation.preferred.unitPrice.toFixed(2)}`);
   const html = renderHtml(v1);
   assert.match(html, /<dl class="card facts">/);
-  assert.match(html, /data-copy="TEST-ABC-100 v1 L1 approve 8\.50"/);
+  assert.ok(!html.includes('data-copy="TEST-ABC-100 v1 L1 approve 8.50"'), "the page no longer asks for a line to be copied and pasted");
+  assert.ok(!html.includes('id="decision"') && !html.includes('id="decided"'), "with nothing recorded the page has no decision section");
   assert.match(renderMarkdown(v1), /- \*\*Envelope Dimensions:\*\* 0\.7 × 0\.7 × 0\.12 in/);
 });
 

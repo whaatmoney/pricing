@@ -1,7 +1,7 @@
 import { BOARD_FILE, businessDaysSince } from "./board.js";
 import { lifecycleView } from "./lifecycle.js";
 import { describeDecision, describeReview, displayStatus, escapeHtml, revSuffix, sizeText, sizeWithSource, STATUS_LABEL, summarizeLine, whyNot } from "./render.js";
-import { answerLines, approveAllLine, assumptions, methodPath, poTotal, pricedEnvelope, quoteSummary, reviewCard } from "./review-card.js";
+import { assumptions, methodPath, poTotal, pricedEnvelope, quoteSummary, reviewCard } from "./review-card.js";
 import { caseConfidence, reasonsText } from "./confidence.js";
 import { copyButton, ICON, progressHtml, SCRIPT as PAGE_SCRIPT, STYLE as PAGE_STYLE } from "./design.js";
 
@@ -179,7 +179,7 @@ function quoteSection(decision, view, groups, quote, state) {
       ${reasons.length ? `<ul>${reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
       ${confidence.lines.length > 1 && new Set(confidence.lines.map((item) => item.level)).size > 1 ? `<p class="muted small">Weakest line: ${esc(confidence.weakest.lineId)}.</p>` : ""}
     </div>
-    ${quote.allApproved ? "" : `<p class="hint">${ICON.alert}<span>${state.tone === "alert" ? "A fact is being corrected. Don't send this version." : "Not approved yet. Copy only after you decide below."}</span></p>`}
+    ${quote.allApproved ? "" : `<p class="hint">${ICON.alert}<span>${state.tone === "alert" ? "A fact is being corrected. Don't send this version." : "Not approved yet."}</span></p>`}
     ${blocks}
     ${po ? `<p class="po-total${po.below ? " below" : ""}"><b>${usd(po.charge)}</b> ${esc(po.text)} The lot minimum is for the entire PO, not per line.</p>` : ""}
     ${checklist}
@@ -208,29 +208,27 @@ function whySection(decision, groups) {
   </section>`;
 }
 
-function decisionSection(decision, view) {
-  const approveAll = [...view.current.values()].some((entry) => entry.choice !== "correction") ? null : approveAllLine(decision);
+// What has been recorded against this version, in plain words. The price a
+// quote went out at is read from the sent email, so the page asks for nothing:
+// no lines to copy, no commands. Nothing recorded, no section.
+function decidedSection(decision, view) {
   const rows = decision.lines.map((line) => {
     const recorded = view.current.get(line.lineId);
     const decided = recorded && recorded.choice !== "correction";
-    const { decisionNeeded, flatExtended } = summarizeLine(line, decision);
     const reviews = view.reviews.filter((item) => item.lineId === line.lineId).map((item) => `<p class="review ${item.verdict}">${item.verdict === "ok" ? ICON.check : ICON.alert}<span>${esc(describeReview(item))}</span></p>`).join("");
     const earlier = view.earlier.filter((entry) => entry.lineId === line.lineId).map((entry) => `<p class="earlier">Earlier: ${esc(plain(describeDecision(entry)))} It does not apply to this version.</p>`).join("");
-    const replies = answerLines(line, decision, { flatExtended }).map((item) => `<div class="reply"><span class="reply-label">${esc(item.label)}</span><code>${esc(item.text)}</code>${copyButton(item.text, "Copy")}</div>`).join("");
-    const answers = `<div class="answers">${replies}</div>`;
+    if (!recorded && !reviews && !earlier) return "";
     return `<div class="decision-row">
       <div class="decision-line"><span class="line-id">${esc(line.lineId)}</span><span>${line.request.quantity} ${esc(line.request.uom)}</span></div>
       <div class="decision-body">
-        ${recorded ? `<div class="recorded ${decided ? "ok" : "alert"}">${decided ? ICON.check : ICON.alert}<p>${esc(plain(describeDecision(recorded, line.recommendation.lotMinimum?.minimum)))}</p></div>` : `<p class="ask">${esc(decisionNeeded)}</p>`}
+        ${recorded ? `<div class="recorded ${decided ? "ok" : "alert"}">${decided ? ICON.check : ICON.alert}<p>${esc(plain(describeDecision(recorded, line.recommendation.lotMinimum?.minimum)))}</p></div>` : ""}
         ${reviews}${earlier}
-        ${decided ? `<details class="fold"><summary>${ICON.chevron}Change the answer</summary>${answers}</details>` : answers}
       </div>
     </div>`;
   }).join("");
-  return `<section id="decision" class="panel" aria-labelledby="decision-title">
-    <h2 id="decision-title">Decision</h2>
-    <p class="muted">Copy a line, edit it if needed, and paste it back to Claude. Add <code>; method ok</code> or <code>; method wrong why: …</code> to rate how the price was reached.</p>
-    ${approveAll ? `<div class="reply all"><span class="reply-label">Approve every line at its suggested price</span><code>${esc(approveAll)}</code>${copyButton(approveAll, "Copy", "primary")}</div>` : ""}
+  if (!rows) return "";
+  return `<section id="decided" class="panel" aria-labelledby="decided-title">
+    <h2 id="decided-title">What was decided</h2>
     ${rows}
   </section>`;
 }
@@ -328,6 +326,7 @@ export function renderHtml(decision, { lifecycle, now = new Date(), quoteTemplat
   const rfqRef = (decision.rfq.reference || "").match(/RFQ\s*#?\s*\d[\w-]*/i)?.[0] || "Email RFQ";
   const waiting = businessDaysSince(decision.rfq.initiatedAt, now);
   const title = groups.length === 1 ? `${first.partNumber}${revSuffix(first)}` : `${groups.length} parts`;
+  const decided = decidedSection(decision, view);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -345,7 +344,7 @@ ${PAGE_STYLE}
     <div class="who"><span class="customer">${esc(decision.customer.name)}</span><span class="sep">·</span><span>${esc(rfqRef)}</span></div>
     <span class="pill ${state.tone}">${esc(state.label)}</span>
   </div>
-  <nav class="tabs" aria-label="Sections"><a href="#quote">Quote</a><a href="#why">Why</a><a href="#decision">Decision</a><a href="#evidence">Evidence</a></nav>
+  <nav class="tabs" aria-label="Sections"><a href="#quote">Quote</a><a href="#why">Why</a>${decided ? `<a href="#decided">Decided</a>` : ""}<a href="#evidence">Evidence</a></nav>
 </header>
 <main>
   <div class="intro">
@@ -364,7 +363,7 @@ ${PAGE_STYLE}
   </div>
   ${quoteSection(decision, view, groups, quote, state)}
   ${whySection(decision, groups)}
-  ${decisionSection(decision, view)}
+  ${decided}
   ${evidenceSection(decision, groups)}
 </main>
 <div class="toast" role="status" aria-live="polite">${ICON.check}<span>Copied to clipboard</span></div>
