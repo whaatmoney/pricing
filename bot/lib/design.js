@@ -260,8 +260,8 @@ tr.pick td { font-weight:600; }
 .calc-title { margin-top:var(--s4); font-weight:600; font-size:13px; }
 .plain { padding-left:var(--s5); margin:var(--s2) 0 0; display:grid; gap:var(--s1); font-size:13px; }
 
-.decision-row { display:grid; grid-template-columns:88px minmax(0,1fr); gap:var(--s4); padding-top:var(--s4); border-top:1px solid var(--line); }
-.decision-line { display:grid; gap:2px; align-content:start; font-size:13px; color:var(--ink-3); } .line-id { font-weight:700; color:var(--ink); font-size:13px; }
+.decision-row { display:grid; grid-template-columns:minmax(0,200px) minmax(0,1fr); gap:var(--s4); padding-top:var(--s4); border-top:1px solid var(--line); }
+.decision-line { display:grid; gap:2px; align-content:start; font-size:13px; color:var(--ink-3); min-width:0; } .line-id { font-weight:700; color:var(--ink); font-size:13px; min-width:0; overflow-wrap:anywhere; }
 .decision-body { display:grid; gap:var(--s3); min-width:0; }
 .ask { font-weight:550; }
 .recorded { display:flex; gap:var(--s2); align-items:flex-start; padding:var(--s3) var(--s4); border-radius:var(--radius-sm); font-size:13px; }

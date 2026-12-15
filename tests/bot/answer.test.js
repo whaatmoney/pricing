@@ -254,3 +254,9 @@ test("whatever is recorded, the status sits under the price and sending is menti
     if (name !== "none") assert.ok(html.indexOf('class="tiers') < html.indexOf('class="status'), `${name}: the status follows the price`);
   }
 });
+
+test("a long part name wraps inside the 'What was decided' heading column", () => {
+  const html = renderHtml(v1);
+  assert.match(html, /\.decision-row \{ display:grid; grid-template-columns:minmax\(0,200px\) minmax\(0,1fr\);/);
+  assert.match(html, /\.line-id \{[^}]*min-width:0; overflow-wrap:anywhere; \}/);
+});
