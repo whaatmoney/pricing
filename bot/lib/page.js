@@ -126,6 +126,13 @@ function sizeFact(line) {
   return `<div class="size-fact"><dt>Size</dt><dd>${main}${classes.length ? `<span class="size-classes">${classes.map((item) => `<span class="chip muted">${esc(item)}</span>`).join("")}</span>` : ""}${drawnText ? `<span class="print-note">Print: ${esc(drawnText)}${drawn.source ? ` <span class="muted">· ${esc(drawn.source)}</span>` : ""}</span>` : ""}</dd></div>`;
 }
 
+// Whole sentences from a pricing note that ask someone to decide or answer
+// something. A sentence too long to read at a glance stays in the full notes.
+const ASK = /\b(to|must|should|needs? to) (decide|answer|judge|confirm with)\b|\bquestions? for\b|\bopen items? for\b|\bto answer before\b/i;
+export function askSentences(note) {
+  return String(note || "").split(/(?<=[.;?])\s+(?=[A-Z('"])/).map((part) => part.trim().replace(/;$/, ".")).filter((part) => ASK.test(part) && part.length <= 260);
+}
+
 function quoteSection(decision, view, groups, quote, state) {
   const byLine = new Map(quote.entries.map((entry) => [entry.lineId, entry]));
   const po = poTotal(decision, view);
@@ -158,13 +165,19 @@ function quoteSection(decision, view, groups, quote, state) {
   const checks = decision.lines.flatMap((line) => summarizeLine(line, decision).checks)
     .filter((item) => !/^(Labor|Lot minimum):/.test(item))
     .filter((item) => (seen.has(item) ? false : seen.add(item)));
-  const checklist = checks.length ? `<div class="checklist" data-key="${esc(`${decision.caseId}:v${decision.lifecycle.recommendationVersion}`)}">
-      <div class="checklist-head"><h3>Before you send</h3><span class="progress" aria-live="polite"><span data-done>0</span> of ${checks.length} checked</span></div>
-      ${checks.map((item, index) => {
-        const [label, ...rest] = item.split(": ");
-        return `<label class="check"><input type="checkbox" data-index="${index}"><span class="box">${ICON.check}</span><span class="check-text"><b>${esc(label)}</b><span>${esc(rest.join(": "))}</span></span></label>`;
-      }).join("")}
-    </div>` : "";
+  // What the reader acts on before sending, kept short: the pricing step's own
+  // one-sentence checks when a record has them, and any sentence in its notes
+  // that asks for a decision. The notes themselves, which run long, are whole
+  // and one click away; they are never cut to fit.
+  const written = [...new Set(decision.lines.flatMap((line) => line.request.drawing?.checks || []))].slice(0, 3);
+  const asks = [...new Set(decision.lines.flatMap((line) => askSentences(line.request.drawing?.caveat)))];
+  const bullets = (items) => `<ul class="short-checks">${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`;
+  const checklist = `${asks.length ? `<div class="send-block"><h3>Needs your answer</h3>${bullets(asks.slice(0, 3))}${asks.length > 3 ? `<p class="muted">${asks.length - 3} more in the full notes.</p>` : ""}</div>` : ""}
+    ${written.length ? `<div class="send-block"><h3>Check before sending</h3>${bullets(written)}</div>` : ""}
+    ${checks.length ? `<details class="fold notes"><summary>${ICON.chevron}Full notes from pricing <span class="count">${checks.length}</span></summary>${checks.map((item) => {
+      const [label, ...rest] = item.split(": ");
+      return `<p class="full-note"><b>${esc(label)}</b> ${esc(rest.join(": "))}</p>`;
+    }).join("")}</details>` : ""}`;
 
   const confidence = caseConfidence(decision.lines, view);
   const reasons = reasonsText(confidence.weakest);

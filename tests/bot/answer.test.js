@@ -111,3 +111,17 @@ test("business days skip weekends", () => {
   assert.equal(businessDaysSince("2026-09-26T20:00:00Z", new Date("2026-09-27T20:00:00Z")), 0);
   assert.equal(businessDaysSince(null, new Date()), null);
 });
+
+test("the page keeps what to act on short and folds the long pricing notes away whole", async () => {
+  const { askSentences } = await import("../../bot/lib/page.js");
+  const note = "NEW PART: no earlier quote for this part. SIZE IS APPROXIMATE from the email; no drawing. Pat to decide whether the sample lot is charged. Measured size not checked.";
+  assert.deepEqual(askSentences(note), ["Pat to decide whether the sample lot is charged."]);
+  assert.deepEqual(askSentences(""), []);
+  const line = { ...l1, request: { ...l1.request, drawing: { ...(l1.request.drawing || {}), caveat: note, checks: ["Size came from the email, not a drawing; confirm it before sending."] } } };
+  const html = renderHtml({ ...v1, lines: [line] });
+  assert.match(html, /<h3>Needs your answer<\/h3><ul class="short-checks"><li>Pat to decide whether the sample lot is charged\.<\/li>/);
+  assert.match(html, /<h3>Check before sending<\/h3><ul class="short-checks"><li>Size came from the email/);
+  assert.match(html, /<details class="fold notes">/);
+  assert.ok(html.includes("Measured size not checked."), "the full note is still on the page, inside the fold");
+  assert.ok(!html.includes('class="checklist"'), "no checklist of long notes to tick");
+});

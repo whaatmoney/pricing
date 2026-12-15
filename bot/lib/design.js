@@ -199,6 +199,10 @@ tr.pick td { font-weight:600; }
 
 /* Mise en place: the checks to do before sending, ticked off in place. */
 .checklist { border-top:1px solid var(--line); padding-top:var(--s5); display:grid; gap:var(--s2); }
+.send-block { border-top:1px solid var(--line); padding-top:var(--s4); }
+.send-block h3 { margin:0 0 var(--s2); }
+.short-checks { margin:0; padding-left:var(--s5); display:grid; gap:var(--s1); }
+.fold.notes .full-note { margin:0; padding:var(--s3) var(--s4); border-top:1px solid var(--line); color:var(--ink-2); font-size:14px; overflow-wrap:anywhere; }
 .checklist-head { display:flex; align-items:baseline; justify-content:space-between; gap:var(--s3); margin-bottom:var(--s1); }
 .tracker { font-size:12px; font-weight:600; color:var(--ink-3); }
 .tracker.complete { color:var(--ok); }
