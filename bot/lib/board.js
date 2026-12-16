@@ -697,6 +697,10 @@ function claudeStale(claudeMail, now) {
 // belongs to (unless the quote went out after it), the rest listed as
 // customers chasing a request with no price page.
 const CHASE_DAYS = 14;
+// Front desk calls are kept as long as the lists' follow-up window
+// (reconcile.js FOLLOW_DAYS), so a call logged after a quote is still there
+// to bring the request back. Mail rows keep their own window above.
+const CALL_DAYS = 30;
 // Chases a Claude session confirmed answered in the mail (private triage
 // file, config.triageFile): key "chat|<company>|<subject>" with answered: true.
 // One comes back if the customer chases again after it was checked.
@@ -733,7 +737,7 @@ function notPricedTable(items, now) {
 
 function chasingFrom(chat, cases, queue, now, answered = new Map()) {
   if (!chat) return null;
-  const recent = followupThreads(chat.messages).filter((thread) => Date.parse(thread.lastAt) >= now.getTime() - CHASE_DAYS * 86400000)
+  const recent = followupThreads(chat.messages).filter((thread) => Date.parse(thread.lastAt) >= now.getTime() - CALL_DAYS * 86400000)
     .filter((thread) => { const seen = answered.get(`chat|${thread.company}|${thread.subject}`); return !seen || String(thread.lastAt) > String(seen.at); });
   const unmatched = [];
   for (const thread of recent) {

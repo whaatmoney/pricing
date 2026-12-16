@@ -29,39 +29,45 @@ const HOUR = 3600e3;
 // nobody answered is never moved to "sent" while it is still recent.
 export const FOLLOW_DAYS = 30;
 
-// A customer telling QPC to drop a request. Read from the mail check's own
-// one-line note; a later ask from the customer on the same request undoes it.
-const DROP = /\bdisregard\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\b(?:it'?s|it is|this is|is now)\s+a\s+no[- ]bid\b|\bwithdr[ae]w\w*\s+(?:the\s+|this\s+|that\s+|our\s+|their\s+|its\s+)?(?:rfq|request|quote|inquiry)\b|\bcancel(?:s|led|ed|ling)?\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\bno longer (?:need|require)/i;
-// "Will you quote or no bid?" asks; it withdraws nothing.
-const ASKS = /\?|\b(?:if|whether|asks?|asking|or no[- ]bid|advise|let (?:us|me) know)\b/i;
-// "Do not cancel", "no longer need the expedite; please quote standard": a
-// refusal, a part of the request or a new ask anywhere in the note withdraws
-// nothing. When in doubt the request stays where someone will act on it.
-const NOT_DROP = /\b(?:do not|don'?t|does not|doesn'?t|did not|didn'?t|not|never|cannot|can'?t|won'?t)\b[^.;!]*\b(?:disregard|withdr[ae]w|cancel|no[- ]bid)/i;
-const PARTIAL = /\bno longer (?:need|require)s?\b(?! (?:the |this |that |our |a )?(?:rfq|request|quote|quotation|pricing|price|inquiry|it|this|these parts?|the parts?)\b)/i;
-const STILL_WANTED = /\b(?:still (?:need|want|require)|(?:by|before|until|on) (?:mon|tue|wed|thu|fri|sat|sun|tomorrow|today|eod|cob|end of|next|this|the \d|\d)|is fine|is ok(?:ay)?|no rush|not urgent|(?<!no longer )(?<!not )(?:asks?|requests?|wants?|needs?)\b[^.;!]*\b(?:quote|pricing|price)|revision|rev\.? [A-Z0-9]|please (?:re-?)?quote|re-?quote|quote (?:the |a |an )?(?:standard|instead|other|remaining|rest)|instead|remaining|the rest|only (?:the|for|part|line|item)|(?:line|item|part)s? \d|partial|some of)\b/i;
+// A customer telling us to drop a request, read from the mail check's own
+// one-line note. A narrow list (owner's choice, as for the board's removal
+// list): the note withdraws only when one sentence, quoted words aside, ENDS
+// in one of these plain statements about the whole request, and no other
+// sentence asks for anything. Any other wording leaves the request where
+// someone will act on it. Add a phrase here only from a real note.
+const THE = "(?:the|this|that|our|their|its)\\s+";
+const REQUEST = "(?:rfq|request|quote|quotation|inquiry)(?:\\s+(?:no\\.?\\s*|#\\s*)?[A-Z0-9][A-Z0-9-]*\\d[A-Z0-9-]*)?";
+const END = "[\\s:.,!]*$";
+const WITHDRAWN = [
+  new RegExp(`\\b(?:disregard|cancel|withdraw)(?:s|ed|led|ing|ling)?\\s+(?:${THE})?${REQUEST}${END}`, "i"),
+  new RegExp(`\\bwithdrew\\s+(?:${THE})?${REQUEST}${END}`, "i"),
+  new RegExp(`\\bno longer (?:need|require)s?\\s+${THE}${REQUEST}${END}`, "i"),
+  new RegExp(`\\b(?:it'?s|it is|this is|is now)\\s+a\\s+no[- ]bid${END}`, "i"),
+];
+// "Will you quote or no bid?", "do not cancel": a question or a refusal.
+const UNSURE = /\?|\b(?:if|whether|or|not|never|unless|until|cannot|won'?t|\w+n'?t)\b/i;
+// Another sentence that asks for something means the request is still alive.
+const STILL_ASKS = /\?|\b(?:asks?|asking|please|needs?|wants?|requests?|requesting|re-?quote|quote|pricing|price|instead|still|send|sends|revised?|revision|updated?)\b/i;
+const unquoted = (text) => String(text).replace(/["“][^"”]*["”]/g, "");
 const withdrawalNote = (event) => {
-  const note = String(event.note || "");
-  if (NOT_DROP.test(note) || STILL_WANTED.test(note)) return false;
-  return note.split(/(?<=[.;!])\s+/).some((sentence) => DROP.test(sentence) && !PARTIAL.test(sentence) && !ASKS.test(sentence.replace(/["“][^"”]*["”]/g, "")));
+  const sentences = String(event.note || "").split(/(?<=[.;!?])\s+/).filter((sentence) => sentence.trim());
+  const at = sentences.findIndex((sentence) => { const plain = unquoted(sentence); return (WITHDRAWN.some((phrase) => phrase.test(plain)) && !UNSURE.test(plain)) || WITHDRAWN.slice(3).some((phrase) => phrase.test(sentence.replace(/["“”]/g, "")) && !UNSURE.test(sentence)); });
+  return at >= 0 && !sentences.some((sentence, index) => index !== at && STILL_ASKS.test(sentence));
 };
 
-// Work on an order already placed, not a price request: the message names a
-// PO, work order, invoice or shipment and does not ask for a new quote. Such
-// a message is kept and routed; it is counted apart from pricing.
+// Work on an order already placed, not a price: the message names a PO,
+// work order, invoice or shipment. A narrow list again: a row leaves the
+// action lists this way only when its note says nothing at all about money.
+// Any word of a price, a fee, a charge or an expedite keeps it a pricing
+// matter, and so does a note that is missing.
 const ORDER_REF = /\b(?:P\.?O\.?\s*(?:#|no\.?|number)?\s*[:#]?\s*[A-Z]{0,4}-?\d{3,}|POs?\b\s*[:#]|WO\s*[:#]?\s*\d{4,}|work order|purchase orders?|invoice|credit memo|refund|RMA\b)/i;
 const ORDER_WORK = /\b(?:revised PO|updated (?:PO|order)|sends? (?:the |a |an |revised |updated |expedited? )?(?:PO|POs|purchase order|order)|order (?:received|update|timing)|expedite (?:accepted|authorized|declined|selected|tier|option|fee)|selects? (?:the |an )?.*expedite|ship(?:ped|ping|ment|s)?\b|pick[- ]?up|ECD\b|completion date|delivery|receipt|supplier form|NDA\b|holiday schedule|onboarding|account setup|labels?\b|paperwork|callback|call back|schedul\w+ (?:a |the )?(?:call|meeting))\b/i;
-const NEW_PRICE = /\b(?:(?:asks?|requests?|wants?|needs?)\b[^.;!?]*?\b(?:quote|pricing|price|cost|estimate)\b|(?:what|how much)\b[^.;!?]*\b(?:cost|price|charge|fee)\b|please quote|RFQ\b|request for quot|re-?quote|budgetary)\b/i;
+const MONEY = /\$|\b(?:quot\w*|re-?quot\w*|pric\w*|cost\w*|charg\w*|fees?|estimat\w*|rfqs?|budget\w*|bill\w*|invoic\w*|rates?|discount\w*|expedit\w*|rush\w*|how much|minimum|lot charge|refund\w*|credit\w*|amount\w*|total\w*)\b/i;
 export function isOrderWork(item) {
   if (item.kind === "rfq" || item.kind === "secure") return false;
   const subject = String(item.subject || ""), note = String(item.note || "");
-  const named = ORDER_REF.test(subject) || ORDER_REF.test(note);
-  const work = ORDER_WORK.test(note) || ORDER_WORK.test(subject);
-  if (!named && !work) return false;
-  // A message that asks for a new price stays a pricing matter, whatever
-  // order it also names.
-  if (NEW_PRICE.test(note) || (NEW_PRICE.test(subject) && !named)) return false;
-  return true;
+  if (!note.trim() || MONEY.test(note)) return false;
+  return ORDER_REF.test(subject) || ORDER_REF.test(note) || ORDER_WORK.test(note) || ORDER_WORK.test(subject);
 }
 
 // The front desk writes the company from the phone ("Acme tool"); mail gives
@@ -189,9 +195,12 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const drops = linked.filter(({ shared }) => !shared).filter(({ event, by }) => event.kind !== "quote-sent" && event.kind !== "ack" && lower(event.from).split("@")[1] !== ownDomain() && withdrawalNote(event));
     const chatAt = entry.chats.map((thread) => ms(thread.lastAt)).filter(Boolean).sort((a, b) => b - a)[0] || null;
     const boardSentAt = ms(kase.progress?.find?.((step) => step.key === "sent" && step.done)?.at);
-    const firstQuoteAt = [boardSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => a - b)[0] || null;
-    const lastQuoteAt = [ms(kase.lastSentAt), boardSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
-    const lastAsk = [...asks].sort((a, b) => ms(b.event.at) - ms(a.event.at))[0] || null;
+    // A built request carries its own sent date (empty when no source dates
+    // the quote). The progress step can hold the old monitor's last look
+    // instead, so it dates a quote only for a record without that field.
+    const stepSentAt = "lastSentAt" in kase ? null : boardSentAt;
+    const firstQuoteAt = [ms(kase.lastSentAt), stepSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => a - b)[0] || null;
+    const lastQuoteAt = [ms(kase.lastSentAt), stepSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
     // Any word from the customer counts, whatever kind the mail check gave it:
     // an email, or a call the front desk logged.
     const heardAt = [...linked.filter(({ event }) => inbound(event)).map(({ event }) => ms(event.at)), chatAt, kase.followup ? ms(kase.followup.lastAt) : null, kase.mailChase ? ms(kase.mailChase.at) : null].filter(Boolean);
@@ -216,7 +225,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const answeredAt = proven ? (knownQuoteAt || entry.asked || lastQuoteAt) : lastQuoteAt;
     const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;
     const lastWords = lastInbound && ms(lastInbound.event.at) === lastCustomerAt ? lastInbound.event.note : (reminders.at(-1)?.note || "");
-    if (lastDrop && !(lastAsk && ms(lastAsk.event.at) > ms(lastDrop.event.at))) {
+    if (lastDrop && !heardAt.some((at) => at > ms(lastDrop.event.at))) {
       lane = "withdrawn"; reason = `Customer withdrew it: ${lastDrop.event.note}`;
     } else if (proven) {
       if (cameBack) { lane = "needs-follow-up"; reason = `Quote went out; the customer wrote again after it: ${lastWords}`; }
@@ -241,13 +250,13 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const lastReply = replies.at(-1) || null, firstReceipt = replies.find((event) => event.reply === "receipt") || null;
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
     const wroteAfter = (event) => heardAt.some((at) => at > ms(event.at));
-    if (lane === "needs-pricing" && lastReply) {
-      if (lastReply.reply === "asked" && !wroteAfter(lastReply)) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${lastReply.note || "no note"}`; }
-      else if (lastReply.reply === "unread") { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${lastReply.note || "no note"}`; }
-    }
-    // A reply nobody could read, sent after the last quote, is checked by a
-    // person before the request reads as sent.
-    if (lane === "sent" && lastReply?.reply === "unread" && (!lastQuoteAt || ms(lastReply.at) > lastQuoteAt)) { lane = "confirm"; reason = `Our last reply could not be read: ${lastReply.note || "no note"}`; }
+    // A later receipt or "working on it" from us answers neither: the ask
+    // stands until the customer writes, and an unreadable reply stands until
+    // a quote we can read goes out after it.
+    const waitingOn = lastAsked && !wroteAfter(lastAsked) ? lastAsked : null;
+    const unreadReply = replies.filter((event) => event.reply === "unread" && !(lastQuoteAt && lastQuoteAt > ms(event.at))).at(-1) || null;
+    if (unreadReply && (lane === "needs-pricing" || lane === "sent")) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
+    else if (waitingOn && lane === "needs-pricing") { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
     items.push({
       key: `case:${kase.caseId}`, type: "request", lane, reason, customer: kase.customer, reference: kase.reference, caseId: kase.caseId, boardState: kase.state, boardGroup: entry.group,
       asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: lastQuoteAt ? new Date(lastQuoteAt).toISOString() : null,
@@ -255,7 +264,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       // Things to check that change no lane.
       flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null].filter(Boolean),
       quoteMessageIds: quotes.map(({ event }) => event.id),
-      reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(firstReceipt), answered: lastAsked && wroteAfter(lastAsked) ? brief(lastAsked) : null, unread: lastReply.reply === "unread" } : null,
+      reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(firstReceipt), answered: lastAsked && wroteAfter(lastAsked) ? brief(lastAsked) : null, waitingOn: brief(waitingOn), unreadReply: brief(unreadReply), unread: Boolean(unreadReply) } : null,
       evidence: linked.map(({ event, by }) => ({ id: event.id, at: event.at, kind: event.kind, by })), threadQuoteCount: threadQuotes.length,
     });
   }
@@ -294,13 +303,15 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const replies = sameThread.filter((event) => event.kind === "ack");
     const lastReply = replies.at(-1) || null;
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));
-    if (lastReply && (lane === "needs-pricing" || lane === "needs-follow-up")) {
-      if (lastReply.reply === "asked" && !heard(lastReply)) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${lastReply.note || "no note"}`; }
-      else if (lastReply.reply === "unread") { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${lastReply.note || "no note"}`; }
-    }
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
+    const waitingOn = lastAsked && !heard(lastAsked) ? lastAsked : null;
+    const unreadReply = replies.filter((event) => event.reply === "unread" && !sameThread.some((other) => other.kind === "quote-sent" && ms(other.at) > ms(event.at))).at(-1) || null;
+    if (lane === "needs-pricing" || lane === "needs-follow-up") {
+      if (unreadReply) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
+      else if (waitingOn) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
+    }
     items.push({ ...base, lane, reason, replied: row.reply ? row.reply.at : null, quoteMessageIds: answer ? [answer.id] : [],
-      reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(replies.find((event) => event.reply === "receipt") || null), answered: lastAsked && heard(lastAsked) ? brief(lastAsked) : null, unread: lastReply.reply === "unread" } : null });
+      reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(replies.find((event) => event.reply === "receipt") || null), answered: lastAsked && heard(lastAsked) ? brief(lastAsked) : null, waitingOn: brief(waitingOn), unreadReply: brief(unreadReply), unread: Boolean(unreadReply) } : null });
   }
   for (const row of chatRows) {
     const { thread } = row;

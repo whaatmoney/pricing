@@ -217,3 +217,43 @@ test("a sent request with no dated quote of its own is not cleared by the board'
   const events = [ev("m1", "2026-03-01T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-10T17:00:00Z", "question", "Re: Need quote", { partNumbers: ["AB-1000"], note: "asks whether the price covers both steps" })];
   assert.equal(item(reconcile(board([undated], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-follow-up");
 });
+
+test("the withdrawal list is narrow: only a plain statement about the whole request, with nothing else asked", () => {
+  const drop = (note, more = [], extra = {}) => {
+    const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note }), ...more];
+    return item(reconcile(board([{ ...kase("ACME-1", "2026-03-10T17:00:00Z"), ...extra }], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+  };
+  for (const note of ["Says to disregard RFQ 5001: \"It's a no bid.\"", "Cancels the request.", "Pat withdrew their request", "They no longer need this quote.", "Says it is a no-bid."]) assert.equal(drop(note), "withdrawn", note);
+  for (const note of ["Customer no longer needs the quote urgently.", "No longer needs the quote by Friday; Monday is fine.", "Cancels the request for line 2 only.", "Says to disregard the request if the price is over budget.", "Will not cancel the request.",
+    "Cancels the request. Asks for a quote on the larger size.", "Withdrew the old drawing.", "Says the last order was cancelled.", "Disregard the request to expedite."]) assert.equal(drop(note), "needs-pricing", note);
+  // Any later word from the customer undoes it: an email of any kind or a logged call.
+  assert.equal(drop("Cancels the request.", [ev("m3", "2026-03-14T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note: "sends the drawing after all" })]), "needs-pricing");
+  assert.equal(drop("Cancels the request.", [], { followup: { id: "c9", lastAt: "2026-03-14T18:00:00Z", note: "called: they need the quote" } }), "needs-pricing");
+});
+
+test("the order list is narrow: any word about money keeps a row a pricing matter", () => {
+  const order = (note, subject = "PO 40001") => isOrderWork({ kind: "question", subject, note });
+  for (const note of ["Can you quote 20 additional pieces?", "asks if the expedite can meet Friday", "declines the $300 option", "asks whether the lot charge applies", "sends revised PO and asks about the fee", "asks for a refund", ""]) assert.equal(order(note), false, note);
+  for (const note of ["sends the revised PO", "asks when the order ships", "asks for the completion date", "says the parts were dropped off for the purchase order"]) assert.equal(order(note), true, note);
+});
+
+test("every reply counts: a receipt after an ask or after an unreadable reply changes nothing", () => {
+  const base = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] })];
+  const reply = (id, at, label) => ev(id, at, "ack", "Re: Need quote", { partNumbers: ["AB-1000"], reply: label, note: label });
+  const lane = (cases, events) => item(reconcile(board(cases, events), { sourceIds: () => ["m1"] }), "case:ACME-1");
+  const open = () => [kase("ACME-1", "2026-03-10T17:00:00Z")];
+  assert.equal(lane(open(), [...base, reply("a1", "2026-03-11T17:00:00Z", "asked"), reply("a2", "2026-03-12T17:00:00Z", "working")]).lane, "waiting");
+  assert.equal(lane(open(), [...base, reply("a1", "2026-03-11T17:00:00Z", "asked"), reply("a2", "2026-03-12T17:00:00Z", "working")]).reply.waitingOn.id, "a1");
+  assert.equal(lane(open(), [...base, reply("a1", "2026-03-11T17:00:00Z", "unread"), reply("a2", "2026-03-12T17:00:00Z", "receipt")]).lane, "confirm");
+  const sent = () => [kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" })];
+  const quoted = [...base, ev("q1", "2026-03-11T17:00:00Z", "quote-sent", "Re: Need quote", { partNumbers: ["AB-1000"] })];
+  assert.equal(lane(sent(), [...quoted, reply("a1", "2026-03-12T17:00:00Z", "unread"), reply("a2", "2026-03-13T17:00:00Z", "receipt")]).lane, "confirm");
+  assert.equal(lane(sent(), [reply("a0", "2026-03-10T18:00:00Z", "unread"), ...quoted]).lane, "sent", "a readable quote after it settles an unreadable reply");
+});
+
+test("a sent request with no dated quote shows no sent date, so nothing moves it off the page on a guess", () => {
+  const undated = { ...kase("ACME-1", "2026-01-01T17:00:00Z", { sent: "2026-01-05T17:00:00Z" }), lastSentAt: null };
+  const found = item(reconcile(board([undated], [])), "case:ACME-1");
+  assert.equal(found.lane, "sent");
+  assert.equal(found.lastPriceSent, null);
+});

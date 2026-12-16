@@ -181,7 +181,9 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
     const quotes = quotesOf(item), lastQuote = quotes.at(-1);
     const parts = kase?.partNumbers || [];
     const reply = item.reply;
-    const since = lane === "waiting" ? reply.last.at : lane === "needs-follow-up" ? item.lastCustomerRequest : item.asked || item.lastCustomerRequest;
+    // The reply a row is about: the ask still open, or the one nobody could read.
+    const asked = reply?.waitingOn || reply?.last, locked = reply?.unreadReply || reply?.last;
+    const since = lane === "waiting" ? asked.at : lane === "needs-follow-up" ? item.lastCustomerRequest : item.asked || item.lastCustomerRequest;
     const waited = workDays(since);
     const why = String(item.reason || "").replace(/^(No price yet: a fact is missing|Ready for a price decision)$/, "").replace(/^Quote went out; the customer wrote again after it: /, "").replace(/^About an existing order, not a new price: /, "").replace(/^A QPC price went out in this request's email thread \((.*)\)\. Confirm it covers every line.*$/, "$1");
     const priceNote = quotes.filter((q) => AMOUNT.test(q.note || "")).at(-1);
@@ -198,9 +200,9 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
       : unread ? `<span class="chip warn">Reply could not be read</span>` : "";
 
     const amounts = priceNote ? [...new Set((priceNote.note.match(PRICE) || []).map((m) => m.replace(/[,.\s]+$/, "")))].slice(0, 3) : [];
-    const middle = lane === "waiting" ? `<div class="pv-clamp">${esc(short(reply.last.note, 130))}</div>`
+    const middle = lane === "waiting" ? `<div class="pv-clamp">${esc(short(asked.note, 130))}</div>`
       : lane === "needs-pricing" ? (parts.length ? `<span class="muted">${esc(parts.slice(0, 2).join(" · "))}${parts.length > 2 ? ` + ${parts.length - 2} more` : ""}</span>` : `<span class="muted">${item.type === "request" ? "no part number" : "no request page yet"}</span>`)
-      : lane === "confirm" || lane === "sent" ? (amounts.length ? `<span class="strong pv-amt">${esc(amounts.join(" · "))}</span><div class="why-not pv-clamp1">${esc(priceNote.note)}</div>` : unread ? `<div class="pv-clamp">${esc(short(reply.last.note, 130))}</div>` : `<span class="chip warn">No amount in the record</span>${lastQuote?.note ? `<div class="why-not pv-clamp1">${esc(lastQuote.note)}</div>` : ""}`)
+      : lane === "confirm" || lane === "sent" ? (amounts.length ? `<span class="strong pv-amt">${esc(amounts.join(" · "))}</span><div class="why-not pv-clamp1">${esc(priceNote.note)}</div>` : unread ? `<div class="pv-clamp">${esc(short(locked.note, 130))}</div>` : `<span class="chip warn">No amount in the record</span>${lastQuote?.note ? `<div class="why-not pv-clamp1">${esc(lastQuote.note)}</div>` : ""}`)
       : `<div class="pv-clamp">${esc(short(why, 130))}</div>`;
     const flags = [stateChip, ...(item.flags || []).map((flag) => `<span class="chip warn">${esc(FLAG(flag))}</span>`), item.type !== "request" && action ? `<span class="chip muted">${item.type === "front desk chase" ? "front desk chat" : "email only"}</span>` : ""].join("");
     const cell = {
@@ -208,7 +210,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
       "c-mid": `<td class="pv-mid">${middle}</td>`,
       "c-due": item.due ? `<td class="date"><span class="chip ${late ? "alert" : "warn"}">${esc(day(item.due))}</span>${late ? `<div class="why-not">past due</div>` : ""}</td>` : `<td class="date pv-empty"><span class="muted">—</span></td>`,
       "c-wait": `<td class="date"><span class="strong">${waited ?? 0} day${waited === 1 ? "" : "s"}</span>${chased && lane === "needs-follow-up" ? ` <span class="chip ${chased >= 3 ? "alert" : "warn"}" title="Times the customer chased">${chased}×</span>` : ""}<div class="why-not">${lane === "waiting" ? "since" : lane === "needs-follow-up" ? "wrote" : "asked"} ${esc(day(since))}</div></td>`,
-      "c-by": `<td class="date">${lane === "waiting" ? `<span class="strong">${esc(person(reply.last.from))}</span><div class="why-not">${esc(day(reply.last.at))}</div>` : ""}</td>`,
+      "c-by": `<td class="date">${lane === "waiting" ? `<span class="strong">${esc(person(asked.from))}</span><div class="why-not">${esc(day(asked.at))}</div>` : ""}</td>`,
       "c-chased": chased ? `<td class="date"><span class="chip ${chased >= 3 ? "alert" : "warn"}">${chased}×</span></td>` : `<td class="date pv-empty"><span class="muted">—</span></td>`,
       "c-quote": `<td class="date">${lastQuote ? `<span class="strong">${esc(day(lastQuote.at))}</span> · ${esc(person(lastQuote.from))}<div class="why-not pv-to">to ${esc(person((lastQuote.to || [])[0]) || "not recorded")}${(lastQuote.to || []).length > 1 ? ` + ${lastQuote.to.length - 1} more` : ""}</div>` : item.lastPriceSent ? `<span>${esc(day(item.lastPriceSent))}</span><div class="why-not">email not linked</div>` : `<span class="muted">none yet</span>`}</td>`,
       "c-date": `<td class="date">${esc(day(lane === "sent" || lane === "confirm" ? item.asked || item.lastCustomerRequest : item.lastCustomerRequest || item.asked))}</td>`,
@@ -222,8 +224,8 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
     const buttons = [button(main, true), ...["rfq", "reply", "quote"].filter((kind) => kind !== main).map((kind) => button(kind, false))].filter((html) => { const href = html.match(/href="([^"]+)"/)?.[1]; if (!html || seen.has(href)) return false; seen.add(href); return true; }).join("");
     const steps = trail(item), prices = priceTable(kase);
     const detail = `<div class="pv-panel">${why && !["confirm", "sent", "waiting"].includes(lane) ? `<p class="hint${lane === "needs-follow-up" ? "" : " quiet"}">${ICON.alert}<span>${esc(why)}</span></p>` : ""}
-      ${lane === "waiting" ? `<p class="hint quiet">${ICON.alert}<span>${esc(person(reply.last.from))} asked the customer on ${esc(day(reply.last.at))} and no answer has come in: ${esc(reply.last.note)}</span></p>` : ""}
-      ${unread ? `<p class="hint">${ICON.alert}<span>Our reply went out on ${esc(day(reply.last.at))} and the mail check could not read it. It may be the quote. ${esc(reply.last.note)}</span></p>` : lane === "confirm" ? `<p class="hint quiet">${ICON.alert}<span>Seen in this request's email thread, not proven to cover every line. If it did, mark the row done.</span></p>` : ""}
+      ${lane === "waiting" ? `<p class="hint quiet">${ICON.alert}<span>${esc(person(asked.from))} asked the customer on ${esc(day(asked.at))} and no answer has come in: ${esc(asked.note)}</span></p>` : ""}
+      ${unread ? `<p class="hint">${ICON.alert}<span>Our reply went out on ${esc(day(locked.at))} and the mail check could not read it. It may be the quote. ${esc(locked.note)}</span></p>` : lane === "confirm" ? `<p class="hint quiet">${ICON.alert}<span>Seen in this request's email thread, not proven to cover every line. If it did, mark the row done.</span></p>` : ""}
       ${parts.length > 2 ? `<p class="parts">${esc(parts.slice(0, 12).join(" · "))}${parts.length > 12 ? ` + ${parts.length - 12} more` : ""}</p>` : ""}
       ${lane === "needs-pricing" || lane === "waiting" || (lane === "needs-follow-up" && !quotes.length) ? proposal(kase) : ""}
       ${quoteLines ? `<div class="pv-block"><h4>${lane === "confirm" ? "Price seen" : "Quote sent"}</h4>${quoteLines}${quotes.length > 3 ? `<p class="why-not">+ ${quotes.length - 3} earlier price email${quotes.length - 3 === 1 ? "" : "s"}; first ${esc(stamp(quotes[0].at))}</p>` : ""}</div>` : ""}
