@@ -31,7 +31,7 @@ export const FOLLOW_DAYS = 30;
 
 // A customer telling QPC to drop a request. Read from the mail check's own
 // one-line note; a later ask from the customer on the same request undoes it.
-const DROP = /\bdisregard\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\b(?:it'?s|it is|this is|is now)\s+a\s+no[- ]bid\b|\bwithdr[ae]w\w*\b|\bcancel(?:s|led|ed|ling)?\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\bno longer (?:need|require)/i;
+const DROP = /\bdisregard\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\b(?:it'?s|it is|this is|is now)\s+a\s+no[- ]bid\b|\bwithdr[ae]w\w*\s+(?:the\s+|this\s+|that\s+|our\s+|their\s+|its\s+)?(?:rfq|request|quote|inquiry)\b|\bcancel(?:s|led|ed|ling)?\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\bno longer (?:need|require)/i;
 // "Will you quote or no bid?" asks; it withdraws nothing.
 const ASKS = /\?|\b(?:if|whether|asks?|asking|or no[- ]bid|advise|let (?:us|me) know)\b/i;
 // "Do not cancel", "no longer need the expedite; please quote standard": a
@@ -39,7 +39,7 @@ const ASKS = /\?|\b(?:if|whether|asks?|asking|or no[- ]bid|advise|let (?:us|me) 
 // nothing. When in doubt the request stays where someone will act on it.
 const NOT_DROP = /\b(?:do not|don'?t|does not|doesn'?t|did not|didn'?t|not|never|cannot|can'?t|won'?t)\b[^.;!]*\b(?:disregard|withdr[ae]w|cancel|no[- ]bid)/i;
 const PARTIAL = /\bno longer (?:need|require)s?\b(?! (?:the |this |that |our |a )?(?:rfq|request|quote|quotation|pricing|price|inquiry|it|this|these parts?|the parts?)\b)/i;
-const STILL_WANTED = /\b(?:still (?:need|want|require)|please (?:re-?)?quote|re-?quote|quote (?:the |a |an )?(?:standard|instead|other|remaining|rest)|instead|remaining|the rest|only (?:the|for|part|line|item)|(?:line|item|part)s? \d|partial|some of)\b/i;
+const STILL_WANTED = /\b(?:still (?:need|want|require)|(?<!no longer )(?<!not )(?:asks?|requests?|wants?|needs?)\b[^.;!]*\b(?:quote|pricing|price)|revision|rev\.? [A-Z0-9]|please (?:re-?)?quote|re-?quote|quote (?:the |a |an )?(?:standard|instead|other|remaining|rest)|instead|remaining|the rest|only (?:the|for|part|line|item)|(?:line|item|part)s? \d|partial|some of)\b/i;
 const withdrawalNote = (event) => {
   const note = String(event.note || "");
   if (NOT_DROP.test(note) || STILL_WANTED.test(note)) return false;
@@ -51,7 +51,7 @@ const withdrawalNote = (event) => {
 // a message is kept and routed; it is counted apart from pricing.
 const ORDER_REF = /\b(?:P\.?O\.?\s*(?:#|no\.?|number)?\s*[:#]?\s*[A-Z]{0,4}-?\d{3,}|POs?\b\s*[:#]|WO\s*[:#]?\s*\d{4,}|work order|purchase orders?|invoice|credit memo|refund|RMA\b)/i;
 const ORDER_WORK = /\b(?:revised PO|updated (?:PO|order)|sends? (?:the |a |an |revised |updated |expedited? )?(?:PO|POs|purchase order|order)|order (?:received|update|timing)|expedite (?:accepted|authorized|declined|selected|tier|option|fee)|selects? (?:the |an )?.*expedite|ship(?:ped|ping|ment|s)?\b|pick[- ]?up|ECD\b|completion date|delivery|receipt|supplier form|NDA\b|holiday schedule|onboarding|account setup|labels?\b|paperwork|callback|call back|schedul\w+ (?:a |the )?(?:call|meeting))\b/i;
-const NEW_PRICE = /\b(?:asks? (?:for |QPC (?:for|to) )?(?:a |an |the )?(?:quote|pricing|price|cost|estimate)\b(?! (?:for|of|on) (?:the |an? )?expedit)|please quote|RFQ\b|request for quot|re-?quote|budgetary)\b/i;
+const NEW_PRICE = /\b(?:(?:asks?|requests?|wants?|needs?)\b[^.;!?]*?\b(?:quote|pricing|price|cost|estimate)\b(?! (?:for|of|on) (?:the |an? )?expedit)|please quote|RFQ\b|request for quot|re-?quote|budgetary)\b/i;
 export function isOrderWork(item) {
   if (item.kind === "rfq" || item.kind === "secure") return false;
   const subject = String(item.subject || ""), note = String(item.note || "");
@@ -200,10 +200,15 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       ...(kase.followup && !entry.chats.includes(kase.followup) ? [{ source: "front desk chat", at: kase.followup.lastAt, note: kase.followup.note || kase.followup.label }] : []),
     ].sort((a, b) => ms(a.at) - ms(b.at));
     const shared = Math.max(0, ...linked.map((link) => link.shared));
+    const proven = entry.group === "sent";
     const threadQuotes = quotes.filter(({ by }) => by !== "number");
     let lane, reason;
-    const proven = entry.group === "sent";
-    const cameBack = lastCustomerAt && lastQuoteAt && lastCustomerAt > lastQuoteAt && lastCustomerAt >= windowStart;
+    // Only a quote known to be this request's answers the customer. A price
+    // seen in the thread alone never clears a question asked after the last
+    // known quote.
+    const knownQuoteAt = [ms(kase.lastSentAt), boardSentAt, ...quotes.filter(({ by }) => by !== "thread").map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
+    const answeredAt = proven ? (knownQuoteAt || lastQuoteAt) : lastQuoteAt;
+    const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;
     const lastWords = lastAsk && ms(lastAsk.event.at) === lastCustomerAt ? lastAsk.event.note : (reminders.at(-1)?.note || "");
     if (lastDrop && !(lastAsk && ms(lastAsk.event.at) > ms(lastDrop.event.at))) {
       lane = "withdrawn"; reason = `Customer withdrew it: ${lastDrop.event.note}`;
@@ -240,7 +245,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     items.push({
       key: `case:${kase.caseId}`, type: "request", lane, reason, customer: kase.customer, reference: kase.reference, caseId: kase.caseId, boardState: kase.state, boardGroup: entry.group,
       asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: lastQuoteAt ? new Date(lastQuoteAt).toISOString() : null,
-      lastCustomerRequest: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, reminders, shared,
+      lastCustomerRequest: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, lastHeard: heardAt.length ? new Date(Math.max(...heardAt)).toISOString() : null, reminders, shared,
       // Things to check that change no lane.
       flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null].filter(Boolean),
       quoteMessageIds: quotes.map(({ event }) => event.id),
@@ -261,8 +266,10 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // part and RFQ number it names. One that also names something else keeps
     // its own row, so the rest is never hidden behind a request already sent.
     const named = eventTokens(row);
-    const covered = named.every((token) => entries.some((entry) => sharesToken([token], entry.tokens) || entry.rfqs.includes(rfqDigits(token)) || entry.named.has(token)));
-    if (entries.length && (by !== "number" || covered)) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
+    const covered = named.every((token) => entries.some((entry) => entry.tokens.includes(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))) || entry.named.has(token)));
+    // The email a request was built from, and a hand correction, are that
+    // request's whatever they name.
+    if (entries.length && (by === "source" || by === "correction" || covered)) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
     const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
     if (chat) { usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label }); }
     const triage = row.kind === "followup" || row.kind === "question" ? null : setAside(`mail|${row.customerDomain}|${String(row.subject).replace(/^(re|fw|fwd):\s*/gi, "")}`, row.at);

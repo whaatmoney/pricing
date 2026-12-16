@@ -66,7 +66,7 @@ export function boardLanes(board, { outputsDir = null, now = new Date(board.gene
   const sourceIds = (kase) => (outputsDir && kase.page ? recordOf(outputsDir, kase)?.rfq?.sourceMessageIds || [] : []);
   const result = reconcile(board, { sourceIds, now });
   const cutoff = now.getTime() - AGE_DAYS * 86400e3;
-  const isOld = (item) => item.type === "request" && ["needs-pricing", "waiting", "confirm"].includes(item.lane) && item.asked && Date.parse(item.asked) < cutoff && !(item.lastCustomerRequest && Date.parse(item.lastCustomerRequest) >= cutoff);
+  const isOld = (item) => item.type === "request" && ["needs-pricing", "waiting", "confirm"].includes(item.lane) && item.asked && Date.parse(item.asked) < cutoff && ![item.lastCustomerRequest, item.lastHeard].some((at) => at && Date.parse(at) >= cutoff);
   const groups = {};
   for (const item of result.items.filter((entry) => entry.lane)) (groups[isOld(item) ? "older" : item.lane] ||= []).push(item);
   const sentCut = new Date(now.getTime() - SENT_DAYS * 86400e3).toISOString();

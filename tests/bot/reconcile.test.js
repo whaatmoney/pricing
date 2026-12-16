@@ -172,3 +172,26 @@ test("a request only the mail monitor lists gets a row of its own", () => {
   assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7003").lane, "needs-pricing");
   assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7004").lane, "needs-follow-up");
 });
+
+test("a price seen only in the thread never clears a question asked after the last known quote", () => {
+  const events = [ev("m1", "2026-03-01T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-02T17:00:00Z", "quote-sent", "Re: Need quote", { partNumbers: ["AB-1000"] }),
+    ev("m3", "2026-03-10T17:00:00Z", "followup", "Re: Need quote", { partNumbers: ["AB-1000"], note: "asks whether the price holds for 50" }), ev("m4", "2026-03-11T17:00:00Z", "quote-sent", "Re: Need quote", { note: "sends a quote" })];
+  const result = reconcile(board([kase("ACME-1", "2026-03-01T17:00:00Z", { sent: "2026-03-02T17:00:00Z", subject: "Need quote" })], events), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "case:ACME-1").lane, "needs-follow-up");
+});
+
+test("a new request in an old thread that names a part the old request lacks keeps its own row; a near-miss number is not a match", () => {
+  const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-15T17:00:00Z", "rfq", "RE: Need quote", { partNumbers: ["ZZ-9000"], note: "asks for a quote on another part" }),
+    ev("m3", "2026-03-16T17:00:00Z", "rfq", "Other subject", { partNumbers: ["AB-10000"], note: "asks for a quote" })];
+  const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { subject: "Need quote" })], events, { found: [events[1], events[2]] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "mail:m2").lane, "needs-pricing");
+  assert.equal(item(result, "mail:m3").lane, "needs-pricing");
+});
+
+test("pricing asked for anywhere in the note keeps the row out of order and support; swapping a drawing withdraws nothing", () => {
+  assert.equal(isOrderWork({ kind: "question", subject: "PO 40001", note: "asks for delivery and pricing on additional parts" }), false);
+  const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note: "Customer withdrew the old drawing and requests pricing against revision B." })];
+  const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], events), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "case:ACME-1").lane, "needs-pricing");
+  assert.equal(item(result, "case:ACME-1").lastHeard, "2026-03-12T17:00:00.000Z", "any customer message counts as recent word for the age rule");
+});
