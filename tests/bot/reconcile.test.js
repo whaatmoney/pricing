@@ -115,7 +115,8 @@ test("a refusal to cancel, a part of the request dropped or a new ask withdraws 
 test("a message that asks for a price is a pricing matter whatever order it names", () => {
   assert.equal(isOrderWork({ kind: "question", subject: "PO 40001", note: "asks for a quote for additional parts" }), false);
   assert.equal(isOrderWork({ kind: "followup", subject: "RE: PO 40001 shipment", note: "asks QPC for pricing on 20 more" }), false);
-  assert.equal(isOrderWork({ kind: "question", subject: "RE: RFQ 5001 / PO 40001", note: "asks when the order ships" }), true);
+  assert.equal(isOrderWork({ kind: "question", subject: "RE: RFQ 5001 / PO 40001", note: "asks when the order ships" }), false, "an RFQ in the subject keeps it a pricing matter");
+  assert.equal(isOrderWork({ kind: "question", subject: "RE: PO 40001", note: "asks when the order ships" }), true);
 });
 
 test("any word from the customer after we asked ends the wait: a logged call or a message of any kind", () => {
@@ -256,4 +257,22 @@ test("a sent request with no dated quote shows no sent date, so nothing moves it
   const found = item(reconcile(board([undated], [])), "case:ACME-1");
   assert.equal(found.lane, "sent");
   assert.equal(found.lastPriceSent, null);
+});
+
+test("a withdrawal that may happen has not happened; a near-miss number moves nothing; an undated message keeps its own row", () => {
+  const drop = (note) => item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note })]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+  for (const note of ["Customer may cancel the RFQ", "Customer will cancel the RFQ", "Is planning to withdraw the request."]) assert.equal(drop(note), "needs-pricing", note);
+  const near = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("a1", "2026-03-11T17:00:00Z", "ack", "Different subject", { partNumbers: ["AB-10000"], reply: "asked", note: "asks for the drawing" })];
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], near), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+  assert.equal(isOrderWork({ kind: "followup", subject: "RFQ for cleaning and pickup", note: "asks for an update" }), false);
+  const undated = ev("m9", null, "question", "Other subject", { partNumbers: ["AB-1000"], note: "asks about the part" });
+  const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" })], [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), undated], { found: [undated] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "mail:m9").lane, "needs-follow-up");
+});
+
+test("a price seen only in the thread does not settle an unreadable reply", () => {
+  const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("q1", "2026-03-11T17:00:00Z", "quote-sent", "Re: Need quote", { partNumbers: ["AB-1000"] }),
+    ev("a1", "2026-03-12T17:00:00Z", "ack", "Re: Need quote", { partNumbers: ["AB-1000"], reply: "unread", note: "sent encrypted" }), ev("q2", "2026-03-13T17:00:00Z", "quote-sent", "Re: Need quote", { note: "sends a quote" })];
+  const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z", subject: "Need quote" })], events), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "case:ACME-1").lane, "confirm");
 });

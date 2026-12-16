@@ -45,7 +45,7 @@ const WITHDRAWN = [
   new RegExp(`\\b(?:it'?s|it is|this is|is now)\\s+a\\s+no[- ]bid${END}`, "i"),
 ];
 // "Will you quote or no bid?", "do not cancel": a question or a refusal.
-const UNSURE = /\?|\b(?:if|whether|or|not|never|unless|until|cannot|won'?t|\w+n'?t)\b/i;
+const UNSURE = /\?|\b(?:if|whether|or|not|never|unless|until|cannot|won'?t|\w+n'?t|may|might|will|would|could|should|can|plans?|planning|intends?|going to|about to|considering|thinking|likely|possibly|probably|perhaps|maybe)\b/i;
 // Another sentence that asks for something means the request is still alive.
 const STILL_ASKS = /\?|\b(?:asks?|asking|please|needs?|wants?|requests?|requesting|re-?quote|quote|pricing|price|instead|still|send|sends|revised?|revision|updated?)\b/i;
 const unquoted = (text) => String(text).replace(/["“][^"”]*["”]/g, "");
@@ -66,7 +66,7 @@ const MONEY = /\$|\b(?:quot\w*|re-?quot\w*|pric\w*|cost\w*|charg\w*|fees?|estima
 export function isOrderWork(item) {
   if (item.kind === "rfq" || item.kind === "secure") return false;
   const subject = String(item.subject || ""), note = String(item.note || "");
-  if (!note.trim() || MONEY.test(note)) return false;
+  if (!note.trim() || MONEY.test(note) || MONEY.test(subject)) return false;
   return ORDER_REF.test(subject) || ORDER_REF.test(note) || ORDER_WORK.test(note) || ORDER_WORK.test(subject);
 }
 
@@ -246,15 +246,20 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // reply asked the customer for something and the customer has not written
     // since (waiting), or the last reply could not be read and may be the
     // quote (confirm). A receipt or a reply with no label moves nothing.
+    // A reply label moves a request only when the reply is surely about it:
+    // in its own thread, or naming one of its numbers exactly. A near-miss
+    // number ("AB-1000" inside "AB-10000") shows the reply and moves nothing.
+    const surely = ({ event, by }) => by !== "number" || eventTokens(event).some((token) => entry.tokens.includes(token) || entry.named.has(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
+    const sure = new Set(linked.filter(({ event }) => event.kind === "ack").filter(surely).map(({ event }) => event.id));
     const replies = linked.filter(({ event }) => event.kind === "ack").map(({ event }) => event).sort((a, b) => (ms(a.at) - ms(b.at)) || String(a.id).localeCompare(String(b.id)));
     const lastReply = replies.at(-1) || null, firstReceipt = replies.find((event) => event.reply === "receipt") || null;
-    const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
+    const lastAsked = replies.filter((event) => event.reply === "asked" && sure.has(event.id)).at(-1) || null;
     const wroteAfter = (event) => heardAt.some((at) => at > ms(event.at));
     // A later receipt or "working on it" from us answers neither: the ask
     // stands until the customer writes, and an unreadable reply stands until
     // a quote we can read goes out after it.
     const waitingOn = lastAsked && !wroteAfter(lastAsked) ? lastAsked : null;
-    const unreadReply = replies.filter((event) => event.reply === "unread" && !(lastQuoteAt && lastQuoteAt > ms(event.at))).at(-1) || null;
+    const unreadReply = replies.filter((event) => event.reply === "unread" && sure.has(event.id) && !(knownQuoteAt && knownQuoteAt > ms(event.at))).at(-1) || null;
     if (unreadReply && (lane === "needs-pricing" || lane === "sent")) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
     else if (waitingOn && lane === "needs-pricing") { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
     items.push({
@@ -284,7 +289,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const covered = named.every((token) => entries.some((entry) => entry.tokens.includes(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))) || entry.named.has(token)));
     // The email a request was built from, and a hand correction, are that
     // request's whatever they name.
-    if (entries.length && (by === "source" || by === "correction" || covered)) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
+    // A row with no date cannot be placed in the request's history, so it
+    // keeps its own row.
+    if (entries.length && (by === "correction" || (ms(row.at) != null && (by === "source" || covered)))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
     const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
     if (chat) { usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label }); }
     const triage = row.kind === "followup" || row.kind === "question" ? null : setAside(`mail|${row.customerDomain}|${String(row.subject).replace(/^(re|fw|fwd):\s*/gi, "")}`, row.at);
