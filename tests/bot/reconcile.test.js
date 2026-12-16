@@ -98,3 +98,77 @@ test("a receipt or an unlabelled reply moves nothing; a reply that could not be 
   assert.equal(run("working").lane, "needs-pricing");
   assert.equal(run("unread").lane, "confirm");
 });
+
+test("a refusal to cancel, a part of the request dropped or a new ask withdraws nothing", () => {
+  const drop = (note) => {
+    const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note })];
+    return item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+  };
+  assert.equal(drop("Says to disregard this RFQ."), "withdrawn");
+  assert.equal(drop("Says they no longer need the quote."), "withdrawn");
+  assert.equal(drop("Do not cancel the request; pricing is still needed."), "needs-pricing");
+  assert.equal(drop("No longer need expedited delivery; please quote standard service."), "needs-pricing");
+  assert.equal(drop("Cancels the request for line 2 only."), "needs-pricing");
+  assert.equal(drop("Withdraws the request and asks for a quote on the other part instead."), "needs-pricing");
+});
+
+test("a message that asks for a price is a pricing matter whatever order it names", () => {
+  assert.equal(isOrderWork({ kind: "question", subject: "PO 40001", note: "asks for a quote for additional parts" }), false);
+  assert.equal(isOrderWork({ kind: "followup", subject: "RE: PO 40001 shipment", note: "asks QPC for pricing on 20 more" }), false);
+  assert.equal(isOrderWork({ kind: "question", subject: "RE: RFQ 5001 / PO 40001", note: "asks when the order ships" }), true);
+});
+
+test("any word from the customer after we asked ends the wait: a logged call or a message of any kind", () => {
+  const base = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-11T17:00:00Z", "ack", "Re: Need quote", { partNumbers: ["AB-1000"], reply: "asked", note: "asks for the drawing" })];
+  const called = { ...kase("ACME-1", "2026-03-10T17:00:00Z"), followup: { id: "c9", lastAt: "2026-03-12T18:00:00Z", note: "called about the quote" } };
+  assert.equal(item(reconcile(board([called], base), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+  const wrote = [...base, ev("m3", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note: "sends the drawing" })];
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], wrote), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], base), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "waiting");
+});
+
+test("a front desk chase with a later price in the thread goes to confirm, never to sent", () => {
+  const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Bracket cleaning"), ev("m2", "2026-03-14T17:00:00Z", "quote-sent", "RE: Bracket cleaning", { note: "quotes $20.00 each" })];
+  const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Bracket cleaning", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "" };
+  const result = reconcile(board([], events, { chats: [chat] }));
+  assert.equal(item(result, "chat:c1").lane, "confirm");
+});
+
+test("a message naming a part the request does not cover keeps its own row", () => {
+  const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-11T17:00:00Z", "quote-sent", "Re: Need quote", { partNumbers: ["AB-1000"] }),
+    ev("m3", "2026-03-15T17:00:00Z", "rfq", "More parts", { partNumbers: ["AB-1000", "ZZ-9000"], note: "asks for a quote on both" })];
+  const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" })], events, { found: [events[2]] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "mail:m3").mergedInto, undefined);
+  assert.equal(item(result, "mail:m3").lane, "needs-pricing");
+  const whole = [events[0], events[1], ev("m4", "2026-03-15T17:00:00Z", "question", "Other subject", { partNumbers: ["AB-1000"], note: "asks about the quote" })];
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" })], whole, { found: [whole[2]] }), { sourceIds: () => ["m1"] }), "mail:m4").mergedInto, "case:ACME-1");
+});
+
+test("a record with pieces missing still gets a place and stops nothing", () => {
+  const sparse = { caseId: "ACME-9", customer: "Acme Tooling Inc.", open: true };
+  const closed = { caseId: "ACME-8", customer: "Acme Tooling Inc.", open: false };
+  const result = reconcile(board([sparse, closed], []));
+  assert.equal(item(result, "case:ACME-9").lane, "needs-pricing");
+  assert.ok(item(result, "case:ACME-8").lane);
+});
+
+test("a request with no price page reads our reply labels and carries its due date", () => {
+  const ask = ev("m1", "2026-03-10T17:00:00Z", "rfq", "Flange cleaning", { note: "asks for a quote", dueDate: "2026-03-25" });
+  const lane = (more) => item(reconcile(board([], [ask, ...more], { found: [ask] })), "mail:m1");
+  assert.equal(lane([]).lane, "needs-pricing");
+  assert.equal(lane([]).due, "2026-03-25");
+  assert.equal(lane([ev("m2", "2026-03-11T17:00:00Z", "ack", "RE: Flange cleaning", { reply: "asked", note: "asks for the size" })]).lane, "waiting");
+  assert.equal(lane([ev("m2", "2026-03-11T17:00:00Z", "ack", "RE: Flange cleaning", { reply: "asked" }), ev("m3", "2026-03-12T17:00:00Z", "other", "RE: Flange cleaning", { note: "sends the size" })]).lane, "needs-pricing");
+  assert.equal(lane([ev("m2", "2026-03-11T17:00:00Z", "ack", "RE: Flange cleaning", { reply: "unread" })]).lane, "confirm");
+  assert.equal(lane([ev("m2", "2026-03-11T17:00:00Z", "ack", "RE: Flange cleaning", { reply: "receipt" })]).lane, "needs-pricing");
+});
+
+test("a request only the mail monitor lists gets a row of its own", () => {
+  const row = (reference, extra = {}) => ({ customer: "Acme Tooling Inc.", reference, status: "waiting for a price", pricing: true, lastActivityAt: "2026-03-18T17:00:00Z", dueDate: null, rfqLink: link, ...extra });
+  const b = { ...board([], []), monitor: { withoutPage: [row("RFQ 7001"), row("PO 7002 paperwork", { pricing: false })], owed: [row("RFQ 7003")], openAfterQuote: [row("RFQ 7004")] } };
+  const result = reconcile(b);
+  assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7001").lane, "needs-pricing");
+  assert.equal(item(result, "monitor:Acme Tooling Inc.|PO 7002 paperwork").lane, "order-support");
+  assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7003").lane, "needs-pricing");
+  assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7004").lane, "needs-follow-up");
+});

@@ -93,12 +93,17 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
   const cases = new Map(board.cases.map((kase) => [kase.caseId, kase]));
   const own = ownDomain();
 
-  const day = (iso) => (iso ? new Date(iso).toLocaleDateString("en-US", { timeZone: zone, month: "short", day: "numeric" }) : "");
-  const stamp = (iso) => (iso ? new Date(iso).toLocaleString("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+  // A date with no time ("2026-03-20") is that calendar day wherever the board
+  // is read; a time is shown in the board's own time zone.
+  const dateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
+  const day = (iso) => { if (!iso) return ""; const at = new Date(dateOnly(iso) ? `${iso}T12:00:00Z` : iso); return Number.isNaN(at.getTime()) ? String(iso) : at.toLocaleDateString("en-US", { timeZone: dateOnly(iso) ? "UTC" : zone, month: "short", day: "numeric" }); };
+  const today = now.toLocaleDateString("en-CA", { timeZone: zone });
+  const stamp = (iso) => (!iso || Number.isNaN(Date.parse(iso)) ? "" : new Date(iso).toLocaleString("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
   // Our own senders by mailbox name; anyone outside by their address.
   const person = (address) => { const [local, domain] = String(address || "").toLowerCase().split("@"); if (!local) return ""; if (!own || domain !== own) return String(address).toLowerCase(); const known = (approvers || []).find((name) => local.startsWith(String(name).toLowerCase())); return ({ frontdesk: "Front desk", sales: "Sales" })[local] || known || local.replace(/^[a-z]/, (c) => c.toUpperCase()); };
   const workDays = (iso) => { if (!iso) return null; let count = 0; for (let t = Date.parse(iso) + 86400e3; t <= now.getTime(); t += 86400e3) { const w = new Date(t).toLocaleDateString("en-US", { timeZone: zone, weekday: "short" }); if (w !== "Sat" && w !== "Sun") count++; } return count; };
-  const overdue = (item) => item.due && Date.parse(item.due) + 86400e3 < now.getTime();
+  const dueDay = (item) => (!item.due ? null : dateOnly(item.due) ? item.due : Number.isNaN(Date.parse(item.due)) ? null : new Date(item.due).toLocaleDateString("en-CA", { timeZone: zone }));
+  const overdue = (item) => { const due = dueDay(item); return Boolean(due) && due < today; };
   const quotesOf = (item) => (item.quoteMessageIds || []).map((id) => events.get(id)).filter(Boolean).sort(by((e) => e.at));
   const decidedLines = (kase) => (kase?.lines || []).filter((line) => line.decided && line.decided.choice !== "correction");
 
@@ -211,7 +216,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
 
     // The unfolded detail: reason, the quote in one line, prices, history, actions.
     const quoteLines = quotes.slice(-3).reverse().map((q) => `<p class="pv-q"><span class="strong">${esc(stamp(q.at))}</span> · ${esc(person(q.from))} to ${esc((q.to || []).map(person).join(", ") || "recipient not recorded")} · ${q.link ? `<a href="${esc(q.link)}" target="_blank" rel="noopener">${esc(subject(q.subject) || "(no subject)")}</a>` : esc(subject(q.subject))}${q.note ? `<span class="why-not">${bold(q.note)}</span>` : ""}</p>`).join("");
-    const button = (kind, primary) => { const def = { rfq: [first?.link, "Open RFQ email"], reply: [lastCustomer?.link, "Open the customer's last email"], quote: [lastQuote?.link, "Open quote email"] }[kind]; return def?.[0] ? `<a class="btn ${primary ? "primary" : "ghost"}" href="${esc(def[0])}" target="_blank" rel="noopener">${def[1]} ${ICON.external}</a>` : ""; };
+    const button = (kind, primary) => { const def = { rfq: [first?.link || item.link, "Open RFQ email"], reply: [lastCustomer?.link, "Open the customer's last email"], quote: [lastQuote?.link, "Open quote email"] }[kind]; return def?.[0] ? `<a class="btn ${primary ? "primary" : "ghost"}" href="${esc(def[0])}" target="_blank" rel="noopener">${def[1]} ${ICON.external}</a>` : ""; };
     const main = MAIN[lane] || "rfq";
     const seen = new Set();
     const buttons = [button(main, true), ...["rfq", "reply", "quote"].filter((kind) => kind !== main).map((kind) => button(kind, false))].filter((html) => { const href = html.match(/href="([^"]+)"/)?.[1]; if (!html || seen.has(href)) return false; seen.add(href); return true; }).join("");
@@ -226,7 +231,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
       ${steps ? `<div class="pv-block"><h4>History</h4>${steps}</div>` : ""}
       <div class="pv-foot">${buttons}${kase?.page ? `<a class="btn ghost" href="${esc(kase.page)}">Full working ${ICON.chevron}</a>` : ""}</div></div>`;
     const search = [item.customer, item.reference, title, item.caseId, parts.join(" "), ...quotes.flatMap((q) => [q.subject, q.from, ...(q.to || [])])].join(" ").toLowerCase();
-    return `<tr class="pv-row${late ? " urgent" : ""}"${item.caseId ? ` id="case-${esc(item.caseId)}"` : ""} data-row-key="${esc(item.key)}" data-i="${index}" data-late="${late ? 1 : 0}" data-s="${esc(search)}" tabindex="0" role="button" aria-expanded="false">
+    return `<tr class="pv-row${late ? " urgent" : ""}"${item.caseId ? ` id="case-${esc(item.caseId)}"` : ""} data-row-key="${esc(item.key)}" data-done-key="${esc([item.key, lane, item.lastCustomerRequest || "", item.lastPriceSent || ""].join("|"))}" data-i="${index}" data-late="${late ? 1 : 0}" data-s="${esc(search)}" tabindex="0" role="button" aria-expanded="false">
     ${cols.map(([, cls]) => cell[cls]).join("\n    ")}
     <td class="pv-donecell"><label class="done-check pv-donebtn"><input type="checkbox" class="pv-done" aria-label="Mark ${esc(item.customer || "row")} done"><span>Done</span></label></td>
   </tr>
@@ -364,11 +369,11 @@ document.querySelectorAll(".pv-jump a").forEach(a=>a.addEventListener("click",e=
 const toggle=(row)=>{const d=row.nextElementSibling,open=d.hidden;d.hidden=!open;row.setAttribute("aria-expanded",open);if(open){row.classList.add("pv-opened");opened[row.dataset.rowKey]=1;store("qpc-board-rows-opened",opened)}};
 // done rows sink to the bottom of their list, in their original order
 const settle=(body)=>{const rows=[...body.querySelectorAll(".pv-row")].sort((a,b)=>(a.classList.contains("pv-isdone")-b.classList.contains("pv-isdone"))||(a.dataset.i-b.dataset.i));for(const r of rows){const d=r.nextElementSibling;body.append(r,d)}};
-document.querySelectorAll(".pv-row").forEach(row=>{const k=row.dataset.rowKey,box=row.querySelector(".pv-done");
- if(opened[k])row.classList.add("pv-opened");if(done[k]){box.checked=true;row.classList.add("pv-isdone")}
+document.querySelectorAll(".pv-row").forEach(row=>{const k=row.dataset.rowKey,dk=row.dataset.doneKey,box=row.querySelector(".pv-done");
+ if(opened[k])row.classList.add("pv-opened");if(done[dk]){box.checked=true;row.classList.add("pv-isdone")}
  row.addEventListener("click",e=>{if(e.target.closest("a,label,input,button"))return;toggle(row)});
  row.addEventListener("keydown",e=>{if(e.target!==row)return;if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle(row)}});
- box.addEventListener("change",()=>{row.classList.toggle("pv-isdone",box.checked);if(box.checked){done[k]=1;row.nextElementSibling.hidden=true;row.setAttribute("aria-expanded","false")}else delete done[k];store("qpc-board-rows-done",done);setTimeout(()=>{settle(row.parentElement);refresh()},box.checked?250:0)})});
+ box.addEventListener("change",()=>{row.classList.toggle("pv-isdone",box.checked);if(box.checked){done[dk]=1;row.nextElementSibling.hidden=true;row.setAttribute("aria-expanded","false")}else delete done[dk];store("qpc-board-rows-done",done);setTimeout(()=>{settle(row.parentElement);refresh()},box.checked?250:0)})});
 document.querySelectorAll(".pv-rows tbody").forEach(settle);
 find.addEventListener("input",()=>{const q=find.value.trim().toLowerCase();let hits=0;
  document.querySelectorAll(".pv-row").forEach(r=>{const hit=!q||r.dataset.s.includes(q);r.hidden=!hit;if(!hit){r.nextElementSibling.hidden=true;r.setAttribute("aria-expanded","false")}else hits++});

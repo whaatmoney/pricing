@@ -86,3 +86,30 @@ test("text from a customer or an email never becomes markup", () => {
   assert.ok(!html.includes("<script>alert("));
   assert.ok(html.includes("Acme &lt;img src=x"));
 });
+
+test("a due date is its own calendar day, and late only once that day is over where the board is read", () => {
+  useOrg({ domain: "shop.example" });
+  const b = { ...world(), generatedAt: "2026-03-21T03:00:00Z", refreshSchedule: { timeZone: "America/Los_Angeles" } };
+  b.cases[0].dueDate = "2026-03-20";
+  const rowOf = (html) => html.split('id="case-PRICE"')[0].split("<tr").at(-1) + html.split('id="case-PRICE"')[1].split('<tr class="pv-detail"')[0];
+  const sameDay = rowOf(renderLanes(b));
+  assert.match(sameDay, /Mar 20/);
+  assert.ok(!sameDay.includes("past due"), "8 PM on the due date in Los Angeles is not late");
+  assert.match(rowOf(renderLanes({ ...b, generatedAt: "2026-03-21T16:00:00Z" })), /past due/);
+});
+
+test("a Done mark belongs to what the viewer saw: new customer word on the request gives a fresh mark", () => {
+  useOrg({ domain: "shop.example" });
+  const key = (html) => html.split('id="case-DONE"')[1].match(/data-done-key="([^"]+)"/)[1];
+  const before = key(renderLanes(world()));
+  const b = world();
+  b.mailPlacements.push({ event: ev("DONE-question-late", "2026-03-18T17:00:00Z", "question", "RE: T-DONE", { partNumbers: ["DONE-PART"], note: "asks about the quote" }), place: "found" });
+  assert.notEqual(key(renderLanes(b)), before);
+});
+
+test("a record with pieces missing is still drawn", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases.push({ caseId: "BARE", customer: "Acme Tooling Inc.", open: true });
+  assert.ok(renderLanes(b).includes('id="case-BARE"'));
+});
