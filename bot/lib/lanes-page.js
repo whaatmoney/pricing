@@ -249,7 +249,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
   const ledes = Object.fromEntries([...TABS.map(([key, , lede]) => [key, lede]), ["more", "Kept and counted, out of the lists above. Nothing is closed."]]);
   const alerts = boardAlerts(board);
   const owed = count("needs-pricing") + count("needs-follow-up");
-  const pill = alerts.length ? ["alert", "Needs attention"] : owed ? ["warn", `${owed} waiting on us`] : ["ok", "Nothing waiting"];
+  const pill = alerts.length ? ["alert", "Needs attention"] : owed ? ["warn", `${owed} waiting on us`] : count("older") ? ["warn", `${count("older")} older than ${AGE_DAYS} days`] : ["ok", "Nothing waiting"];
 
   return `<!doctype html>
 <html lang="en">
@@ -292,7 +292,7 @@ ${LANES_STYLE}
 </main>
 <script>
 ${staleScript(board)}
-${lanesScript({ ledes, sentTotal })}
+${lanesScript({ ledes, sentTotal, older: count("older") })}
 </script>
 </body>
 </html>`;
@@ -351,15 +351,15 @@ const LANES_STYLE = `
 
 // Tabs, search, unfolding a row, and the viewer's own Done marks. Done and
 // "opened" are kept in this browser only: a convenience, never a record.
-function lanesScript({ ledes, sentTotal }) {
-  return `const LEDES=${JSON.stringify(ledes)};
+function lanesScript({ ledes, sentTotal, older }) {
+  return `const LEDES=${JSON.stringify(ledes)},OLDER=${Number(older) || 0};
 const links=[...document.querySelectorAll(".tabs a")],tabs=[...document.querySelectorAll(".pv-tab")],find=document.getElementById("find"),none=document.getElementById("none"),headline=document.getElementById("headline"),lede=document.getElementById("lede");
 const store=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||"{}");localStorage.setItem(k,JSON.stringify(v))}catch{return {}}};
 const done=store("qpc-board-rows-done"),opened=store("qpc-board-rows-opened");
 let current=tabs[0].dataset.tab;
 const s=(n,one,many)=>n+" "+(n===1?one:many);
 const left=(key)=>{const rows=[...document.querySelectorAll('.pv-tab[data-tab="'+key+'"] .pv-row')].filter(r=>!r.classList.contains("pv-isdone"));return {n:rows.length,late:rows.filter(r=>r.dataset.late==="1").length}};
-const HEAD={"needs-pricing":c=>c.n?s(c.n,"request needs","requests need")+" a price"+(c.late?", "+c.late+" past due":"")+".":"Every request has a price.",
+const HEAD={"needs-pricing":c=>c.n?s(c.n,"request needs","requests need")+" a price"+(c.late?", "+c.late+" past due":"")+".":(OLDER?"Every request from the last ${AGE_DAYS} days has a price. "+s(OLDER,"older one is","older ones are")+" under Everything else.":"Every request has a price."),
  waiting:c=>c.n?s(c.n,"request is","requests are")+" waiting on the customer.":"Nothing is waiting on the customer.",
  "needs-follow-up":c=>c.n?s(c.n,"customer is","customers are")+" waiting on an answer"+(c.late?", "+c.late+" past due":"")+".":"No customer is waiting on an answer.",
  confirm:c=>c.n?s(c.n,"quote","quotes")+" to confirm.":"Nothing left to confirm.",

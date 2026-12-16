@@ -106,7 +106,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // Whole identifiers written in the request's own reference ("job G40176"),
     // for an RFQ number the mail check logged that no "RFQ 1234" pattern holds.
     const named = new Set(String([kase.reference, kase.monitorReference].join(" ")).toUpperCase().split(/[^A-Z0-9-]+/).filter((word) => word.length >= 5 && /\d/.test(word)));
-    return { kase, domains: caseDomains(kase), tokens: caseTokens({ lines: linesOf(kase), reference: kase.reference, monitorReference: kase.monitorReference }), rfqs: caseRfqNumbers(kase), named, keys, asked: ms(kase.askedAt), group: groupOf(kase), linked: [], chats: [] };
+    return { kase, domains: caseDomains(kase), tokens: caseTokens({ lines: linesOf(kase), reference: kase.reference, monitorReference: kase.monitorReference }), rfqs: caseRfqNumbers(kase), named, keys, asked: ms(kase.askedAt), group: groupOf(kase), linked: [], chats: [],
+      // Every part the request holds, short ones too ("X1"), letters and digits only.
+      parts: new Set([...linesOf(kase).map((line) => line.partNumber), ...(kase.partNumbers || [])].map(letters).filter(Boolean)) };
   });
   const byCase = new Map(cases.map((entry) => [entry.kase.caseId, entry]));
 
@@ -303,14 +305,17 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A part number must be one of the request's own; only an RFQ number is
     // compared by its digits ("ZZ-5001" is not "RFQ 5001").
     const coveredBy = (token, byDigits) => entries.some((entry) => entry.tokens.includes(token) || entry.named.has(token) || (byDigits && rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
-    const covered = eventTokens({ partNumbers: row.partNumbers }).every((token) => coveredBy(token, false)) && eventTokens({ rfqNumbers: row.rfqNumbers }).every((token) => coveredBy(token, true));
+    // Every part counts, however short its number.
+    const covered = (row.partNumbers || []).map(letters).filter(Boolean).every((part) => entries.some((entry) => entry.parts.has(part) || entry.named.has(part))) && eventTokens({ rfqNumbers: row.rfqNumbers }).every((token) => coveredBy(token, true));
+    // ... and only a message from the request's own time is in its history.
+    const inHistory = entries.some((entry) => entry.asked == null || ms(row.at) >= entry.asked - HOUR);
     // The email a request was built from, and a hand correction, are that
     // request's whatever they name.
     // A row with no date cannot be placed in the request's history, so it
     // keeps its own row.
     // Even the email a request was built from keeps its own row when it names
     // something the request does not cover.
-    if (entries.length && (by === "correction" || (ms(row.at) != null && covered))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
+    if (entries.length && (by === "correction" || (ms(row.at) != null && covered && inHistory))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
     const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
     if (chat) { usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label }); }
     const triage = row.kind === "followup" || row.kind === "question" ? null : setAside(`mail|${row.customerDomain}|${String(row.subject).replace(/^(re|fw|fwd):\s*/gi, "")}`, row.at);
@@ -322,7 +327,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     else { lane = "needs-follow-up"; reason = `${row.kind === "followup" ? "Customer is chasing" : "Customer asked"}: ${row.note}`; }
     if (row.kind === "followup") base.reminders.unshift({ source: "email", at: row.at, note: row.note });
     // Our own replies in the same thread, read the way a request's are.
-    const sameThread = events.filter((event) => lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(event.at) > ms(row.at));
+    const sameThread = events.filter((event) => lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(row.at) != null && ms(event.at) != null && ms(event.at) > ms(row.at));
     // A reply that names a part or RFQ number this message does not is about
     // something else in the same thread, and moves nothing here.
     const mine = eventTokens(row);

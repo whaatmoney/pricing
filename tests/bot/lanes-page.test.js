@@ -113,3 +113,14 @@ test("a record with pieces missing is still drawn", () => {
   b.cases.push({ caseId: "BARE", customer: "Acme Tooling Inc.", open: true });
   assert.ok(renderLanes(b).includes('id="case-BARE"'));
 });
+
+test("a board whose only unpriced request is an old one never says nothing is waiting", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases = b.cases.filter((k) => k.caseId === "OLD");
+  b.mailPlacements = b.mailPlacements.filter(({ event }) => event.id.startsWith("OLD"));
+  const html = renderLanes(b);
+  assert.ok(!html.includes(">Nothing waiting<"));
+  assert.match(html, /<span class="pill warn">1 older than 30 days<\/span>/);
+  assert.match(html, /OLDER=1/);
+});

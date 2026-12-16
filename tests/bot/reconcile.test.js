@@ -341,3 +341,14 @@ test("a request with no price page: a quote or reply under another number settle
   const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" })], [both], { found: [both] }), { sourceIds: () => ["m1"] });
   assert.equal(item(result, "mail:m1").lane, "needs-pricing");
 });
+
+test("a short part number still counts, a message from before the request is not its history, and an undated message takes no reply", () => {
+  const short = ev("m3", "2026-03-15T17:00:00Z", "rfq", "More", { partNumbers: ["AB-1000", "X1"], note: "asks for a quote on both" });
+  const sent = () => kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" });
+  assert.equal(item(reconcile(board([sent()], [short], { found: [short] })), "mail:m3").lane, "needs-pricing");
+  const early = ev("m4", "2026-03-01T17:00:00Z", "rfq", "Earlier", { partNumbers: ["AB-1000"], note: "asks for a quote" });
+  assert.equal(item(reconcile(board([sent()], [early], { found: [early] })), "mail:m4").lane, "needs-pricing");
+  const undated = ev("m5", null, "rfq", "RFQ", { note: "asks for a quote" });
+  const reply = ev("a5", "2026-03-18T17:00:00Z", "ack", "RE: RFQ", { reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([], [undated, reply], { found: [undated] })), "mail:m5").lane, "needs-pricing");
+});
