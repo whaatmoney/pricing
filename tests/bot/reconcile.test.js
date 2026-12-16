@@ -195,3 +195,25 @@ test("pricing asked for anywhere in the note keeps the row out of order and supp
   assert.equal(item(result, "case:ACME-1").lane, "needs-pricing");
   assert.equal(item(result, "case:ACME-1").lastHeard, "2026-03-12T17:00:00.000Z", "any customer message counts as recent word for the age rule");
 });
+
+test("a price for an expedite is a price owed; a changed deadline withdraws nothing", () => {
+  assert.equal(isOrderWork({ kind: "question", subject: "PO 40001", note: "asks for a price for expedited delivery" }), false);
+  assert.equal(isOrderWork({ kind: "question", subject: "PO 40001", note: "asks what the expedite fee would cost" }), false);
+  const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note: "Customer no longer needs the quote by Friday; Monday is fine." })];
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+});
+
+test("any customer message after the quote brings the request back, and an unreadable reply after it is checked by a person", () => {
+  const base = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-11T17:00:00Z", "quote-sent", "Re: Need quote", { partNumbers: ["AB-1000"] })];
+  const sent = () => kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" });
+  const after = (more) => item(reconcile(board([sent()], [...base, ...more]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+  assert.equal(after([]), "sent");
+  assert.equal(after([ev("m3", "2026-03-15T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note: "sends revised requirements" })]), "needs-follow-up");
+  assert.equal(after([ev("m3", "2026-03-15T17:00:00Z", "ack", "Re: Need quote", { partNumbers: ["AB-1000"], reply: "unread", note: "sent encrypted" })]), "confirm");
+});
+
+test("a sent request with no dated quote of its own is not cleared by the board's progress date", () => {
+  const undated = { ...kase("ACME-1", "2026-03-01T17:00:00Z", { sent: "2026-03-18T17:00:00Z" }), lastSentAt: null };
+  const events = [ev("m1", "2026-03-01T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-10T17:00:00Z", "question", "Re: Need quote", { partNumbers: ["AB-1000"], note: "asks whether the price covers both steps" })];
+  assert.equal(item(reconcile(board([undated], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-follow-up");
+});
