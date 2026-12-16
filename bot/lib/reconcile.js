@@ -308,16 +308,16 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // request's whatever they name.
     // A row with no date cannot be placed in the request's history, so it
     // keeps its own row.
-    if (entries.length && (by === "correction" || (ms(row.at) != null && (by === "source" || covered)))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
+    // Even the email a request was built from keeps its own row when it names
+    // something the request does not cover.
+    if (entries.length && (by === "correction" || (ms(row.at) != null && covered))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
     const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
     if (chat) { usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label }); }
     const triage = row.kind === "followup" || row.kind === "question" ? null : setAside(`mail|${row.customerDomain}|${String(row.subject).replace(/^(re|fw|fwd):\s*/gi, "")}`, row.at);
     // A price that went out in the same thread after the message.
-    const answer = events.find((event) => event.kind === "quote-sent" && lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(event.at) > ms(row.at));
     let lane, reason;
     if (triage) { lane = /protected/i.test(triageGroup(triage.reason)) ? "protected" : "set-aside"; reason = `Set aside (${triageGroup(triage.reason)}): ${triage.reason}`; }
     else if (row.kind === "secure") { lane = "protected"; reason = "Protected message: someone with access has to open it"; }
-    else if (answer) { lane = "confirm"; reason = `A QPC price went out in this thread after it (${answer.note}). Confirm it answers this.`; base.firstPriceSent = answer.at; }
     else if (row.kind === "rfq") { lane = "needs-pricing"; reason = `New request, no price page yet: ${row.note}`; }
     else { lane = "needs-follow-up"; reason = `${row.kind === "followup" ? "Customer is chasing" : "Customer asked"}: ${row.note}`; }
     if (row.kind === "followup") base.reminders.unshift({ source: "email", at: row.at, note: row.note });
@@ -331,9 +331,15 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       const theirs = eventTokens(event);
       // Two different RFQ numbers are two requests, whatever part they share.
       if (digits(event).length && digits(row).length && !digits(event).some((number) => digits(row).includes(number))) return false;
-      return !theirs.length || !mine.length || theirs.some((token) => mine.includes(token));
+      // One that names nothing is its thread's; one that names something
+      // must name what this message names.
+      return !theirs.length || theirs.some((token) => mine.includes(token));
     };
     const replies = sameThread.filter((event) => event.kind === "ack" && aboutThis(event));
+    // A price that went out in the same thread after the message, and not
+    // under another part or RFQ number.
+    const answer = sameThread.find((event) => event.kind === "quote-sent" && aboutThis(event)) || null;
+    if (answer && lane !== "protected" && lane !== "set-aside") { lane = "confirm"; reason = `A QPC price went out in this thread after it (${answer.note}). Confirm it answers this.`; base.firstPriceSent = answer.at; }
     const lastReply = replies.at(-1) || null;
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;

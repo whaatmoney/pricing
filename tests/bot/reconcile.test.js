@@ -328,3 +328,16 @@ test("a reply moves nothing when it cannot be told which request it is about", (
   const other = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["AB-1000"], rfqNumbers: ["5002"], reply: "asked", note: "asks for the drawing" });
   assert.equal(item(reconcile(board([], [ask, other], { found: [ask] })), "mail:m5").lane, "needs-pricing");
 });
+
+test("a request with no price page: a quote or reply under another number settles nothing, and the source email keeps a row for a part its request lacks", () => {
+  const ask = ev("m5", "2026-03-10T17:00:00Z", "rfq", "RFQ", { rfqNumbers: ["5001"], note: "asks for a quote" });
+  const otherQuote = ev("q5", "2026-03-11T17:00:00Z", "quote-sent", "RE: RFQ", { rfqNumbers: ["5002"], note: "quotes $10.00 each" });
+  assert.equal(item(reconcile(board([], [ask, otherQuote], { found: [ask] })), "mail:m5").lane, "needs-pricing");
+  assert.equal(item(reconcile(board([], [ask, { ...otherQuote, rfqNumbers: ["5001"] }], { found: [ask] })), "mail:m5").lane, "confirm");
+  const bare = ev("m6", "2026-03-10T17:00:00Z", "rfq", "RFQ", { note: "asks for a quote" });
+  const named = ev("a6", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["ZZ-9000"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([], [bare, named], { found: [bare] })), "mail:m6").lane, "needs-pricing");
+  const both = ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000", "CD-2000"], note: "asks for a quote on both" });
+  const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z" })], [both], { found: [both] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "mail:m1").lane, "needs-pricing");
+});
