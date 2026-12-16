@@ -304,3 +304,16 @@ test("on a request with no price page, a reply about another RFQ number in the s
   const same = { ...other, rfqNumbers: ["5001"] };
   assert.equal(item(reconcile(board([], [ask, same], { found: [ask] })), "mail:m1").lane, "waiting");
 });
+
+test("a reply in the thread that names another part moves nothing; a part is never matched to an RFQ number by its digits; waiting lapses", () => {
+  const base = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] })];
+  const other = ev("a1", "2026-03-11T17:00:00Z", "ack", "Re: Need quote", { partNumbers: ["ZZ-9000"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { subject: "Need quote" })], [...base, other]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+  const lookalike = ev("m7", "2026-03-09T17:00:00Z", "rfq", "Other subject", { partNumbers: ["ZZ-5001"], note: "asks for a quote" });
+  const sent = kase("ACME-5001", "2026-03-08T17:00:00Z", { reference: "RFQ 5001", sent: "2026-03-10T17:00:00Z" });
+  assert.equal(item(reconcile(board([sent], [lookalike], { found: [lookalike] })), "mail:m7").lane, "needs-pricing");
+  const old = [ev("m1", "2026-02-20T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("a1", "2026-03-01T17:00:00Z", "ack", "Re: Need quote", { partNumbers: ["AB-1000"], reply: "asked", note: "asks for the drawing" })];
+  const lane = (now) => item(reconcile(board([kase("ACME-1", "2026-02-20T17:00:00Z")], old), { sourceIds: () => ["m1"], now: new Date(now) }), "case:ACME-1").lane;
+  assert.equal(lane("2026-03-10T20:00:00Z"), "waiting");
+  assert.equal(lane("2026-03-17T20:00:00Z"), "needs-pricing", "past 14 days a phone answer could no longer be seen");
+});

@@ -28,6 +28,10 @@ const HOUR = 3600e3;
 // list this long. The same length as the board's age rule, so a question
 // nobody answered is never moved to "sent" while it is still recent.
 export const FOLLOW_DAYS = 30;
+// "Waiting on the customer" holds at most this long after we asked. The board
+// keeps a logged front desk call for 14 days, so past that an answer by phone
+// could no longer be seen; the request goes back to the list someone acts on.
+export const WAIT_DAYS = 14;
 
 // A customer telling us to drop a request, read from the mail check's own
 // one-line note. A narrow list (owner's choice, as for the board's removal
@@ -251,7 +255,14 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A reply label moves a request only when the reply is surely about it:
     // in its own thread, or naming one of its numbers exactly. A near-miss
     // number ("AB-1000" inside "AB-10000") shows the reply and moves nothing.
-    const surely = ({ event, by }) => by !== "number" || eventTokens(event).some((token) => entry.tokens.includes(token) || entry.named.has(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
+    const surely = ({ event, by }) => {
+      if (by === "source" || by === "correction") return true;
+      const parts = eventTokens({ partNumbers: event.partNumbers }), numbers = eventTokens({ rfqNumbers: event.rfqNumbers });
+      // A reply that names nothing is its thread's; one that names something
+      // must name this request's, exactly.
+      if (!parts.length && !numbers.length) return by === "thread";
+      return parts.some((token) => entry.tokens.includes(token) || entry.named.has(token)) || numbers.some((token) => entry.tokens.includes(token) || entry.named.has(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
+    };
     const sure = new Set(linked.filter(({ event }) => event.kind === "ack").filter(surely).map(({ event }) => event.id));
     const replies = linked.filter(({ event }) => event.kind === "ack").map(({ event }) => event).sort((a, b) => (ms(a.at) - ms(b.at)) || String(a.id).localeCompare(String(b.id)));
     const lastReply = replies.at(-1) || null, firstReceipt = replies.find((event) => event.reply === "receipt") || null;
@@ -260,7 +271,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A later receipt or "working on it" from us answers neither: the ask
     // stands until the customer writes, and an unreadable reply stands until
     // a quote we can read goes out after it.
-    const waitingOn = lastAsked && !wroteAfter(lastAsked) ? lastAsked : null;
+    const waitingOn = lastAsked && !wroteAfter(lastAsked) && ms(lastAsked.at) >= now.getTime() - WAIT_DAYS * 86400e3 ? lastAsked : null;
     const unreadReply = replies.filter((event) => event.reply === "unread" && sure.has(event.id) && !(knownQuoteAt && knownQuoteAt > ms(event.at))).at(-1) || null;
     if (unreadReply && (lane === "needs-pricing" || lane === "sent")) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
     else if (waitingOn && lane === "needs-pricing") { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
@@ -288,8 +299,10 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A message is folded into a request only when the request covers every
     // part and RFQ number it names. One that also names something else keeps
     // its own row, so the rest is never hidden behind a request already sent.
-    const named = eventTokens(row);
-    const covered = named.every((token) => entries.some((entry) => entry.tokens.includes(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))) || entry.named.has(token)));
+    // A part number must be one of the request's own; only an RFQ number is
+    // compared by its digits ("ZZ-5001" is not "RFQ 5001").
+    const coveredBy = (token, byDigits) => entries.some((entry) => entry.tokens.includes(token) || entry.named.has(token) || (byDigits && rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
+    const covered = eventTokens({ partNumbers: row.partNumbers }).every((token) => coveredBy(token, false)) && eventTokens({ rfqNumbers: row.rfqNumbers }).every((token) => coveredBy(token, true));
     // The email a request was built from, and a hand correction, are that
     // request's whatever they name.
     // A row with no date cannot be placed in the request's history, so it
@@ -317,7 +330,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const lastReply = replies.at(-1) || null;
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
-    const waitingOn = lastAsked && !heard(lastAsked) ? lastAsked : null;
+    const waitingOn = lastAsked && !heard(lastAsked) && ms(lastAsked.at) >= now.getTime() - WAIT_DAYS * 86400e3 ? lastAsked : null;
     const unreadReply = replies.filter((event) => event.reply === "unread" && !sameThread.some((other) => other.kind === "quote-sent" && ms(other.at) > ms(event.at))).at(-1) || null;
     if (lane === "needs-pricing" || lane === "needs-follow-up") {
       if (unreadReply) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
