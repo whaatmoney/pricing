@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { buildBoard, caseGroup, renderBoard, renderSentPage, sentOnBoard, SENT_FILE, writeBoard } from "../../bot/lib/board.js";
+import { buildBoard, CARDS_FILE, caseGroup, renderBoard, renderSentPage, sentOnBoard, SENT_FILE, writeBoard } from "../../bot/lib/board.js";
 import { buildDecision } from "../../bot/lib/decision.js";
 import { recordDecision } from "../../bot/lib/lifecycle.js";
 import { buildWorld, tempDir } from "./helpers.js";
@@ -92,7 +92,12 @@ test("the board writes the Sent quotes page next to itself", () => {
   assert.match(page, /<h1 class="summary">1 sent quote<\/h1>/);
   assert.match(page, /href="CLAUDE-DECISIONS-OPEN\.html"/, "links back to the board");
   assert.ok(cardIn(page, "sent", decision.caseId));
-  const html = fs.readFileSync(path.join(inputs.outputsDir, "CLAUDE-DECISIONS-OPEN.html"), "utf8");
+  // The lists are the board now; the card layout is written beside them.
+  const lists = fs.readFileSync(path.join(inputs.outputsDir, "CLAUDE-DECISIONS-OPEN.html"), "utf8");
+  assert.match(lists, /<a href="CLAUDE-DECISIONS-SENT\.html">Sent quotes page<\/a>/, "the lists link to every sent quote");
+  assert.match(lists, /<a href="CLAUDE-DECISIONS-CARDS\.html">Card view<\/a>/, "the lists link to the card layout");
+  const html = fs.readFileSync(path.join(inputs.outputsDir, CARDS_FILE), "utf8");
+  assert.match(html, /<a href="CLAUDE-DECISIONS-OPEN\.html">Back to the lists<\/a>/);
   assert.ok(!cardIn(html, "sent", decision.caseId), "a month-old quote is off the board");
   assert.match(html, /Older ones are on the <a href="CLAUDE-DECISIONS-SENT\.html">Sent quotes page<\/a>/);
 });

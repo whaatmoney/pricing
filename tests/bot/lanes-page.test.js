@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AGE_DAYS, boardLanes, renderLanes } from "../../bot/lib/lanes-page.js";
+import { useOrg } from "../../bot/lib/org.js";
+
+// Made-up companies, people and numbers throughout.
+const link = "https://outlook.office365.com/owa/?ItemID=x";
+const ev = (id, at, kind, subject, extra = {}) => ({ id, itemId: null, at, kind, subject, customerDomain: "acme.example", from: kind === "quote-sent" || kind === "ack" ? "pat@shop.example" : "buyer@acme.example", to: kind === "quote-sent" || kind === "ack" ? ["buyer@acme.example"] : [], partNumbers: [], rfqNumbers: [], note: "", link, ...extra });
+const kase = (caseId, askedAt, { sent = null, parts = [`${caseId}-PART`], customer = "Acme Tooling Inc." } = {}) => ({
+  caseId, customer, customerRecord: { name: customer, emailDomains: ["acme.example"] }, reference: "", monitorReference: null, askedAt, page: null,
+  open: !sent, tone: sent ? "ok" : "warn", state: sent ? "Quote sent (per mail check)" : "Waiting on you", reopened: false, lastSentAt: sent, dueDate: null,
+  lines: parts.map((partNumber, index) => ({ lineId: `L${index + 1}`, partNumber, quantity: 5, suggested: 10, decided: null })), partNumbers: parts,
+  progress: [{ key: "sent", done: Boolean(sent), at: sent }], email: { subject: null }, feedback: [],
+});
+const board = (cases, events) => ({ generatedAt: "2026-03-20T20:00:00Z", cases, mailPlacements: events.map((event) => ({ event, place: "found" })), mailFound: [], chasing: { unmatched: [] }, triage: {}, monitor: null, claudeMail: null, lastSync: null, history: [], codeVersion: "abc1234" });
+// One request per list: each has its own thread ("T-<id>") and part number.
+const thread = (id, at, more = []) => [ev(`${id}-ask`, at, "rfq", `T-${id}`, { partNumbers: [`${id}-PART`] }), ...more.map(([kind, when, extra]) => ev(`${id}-${kind}-${when}`, when, kind, `RE: T-${id}`, { partNumbers: [`${id}-PART`], ...extra }))];
+const world = () => {
+  const events = [
+    ...thread("PRICE", "2026-03-10T17:00:00Z", [["ack", "2026-03-10T18:00:00Z", { reply: "receipt", note: "says the request was received" }]]),
+    ...thread("PLAIN", "2026-03-12T17:00:00Z", [["ack", "2026-03-12T18:00:00Z", { note: "replies without a price" }]]),
+    ...thread("WAIT", "2026-03-11T17:00:00Z", [["ack", "2026-03-12T17:00:00Z", { reply: "asked", note: "asks for the drawing" }]]),
+    ...thread("BACK", "2026-03-11T17:00:00Z", [["ack", "2026-03-12T17:00:00Z", { reply: "asked", note: "asks for the drawing" }], ["question", "2026-03-13T17:00:00Z", { note: "sends the drawing" }]]),
+    ...thread("LOCKED", "2026-03-11T17:00:00Z", [["ack", "2026-03-12T17:00:00Z", { reply: "unread", note: "sent encrypted, not opened" }]]),
+    ...thread("CHASE", "2026-03-01T17:00:00Z", [["quote-sent", "2026-03-02T17:00:00Z", { note: "quotes $12.00 each" }], ["question", "2026-03-05T17:00:00Z", { note: "asks whether the quote covers every step" }]]),
+    ...thread("DONE", "2026-03-01T17:00:00Z", [["quote-sent", "2026-03-03T17:00:00Z", { note: "quotes $9.50 each" }]]),
+    ...thread("OLD", "2026-01-05T17:00:00Z"),
+  ];
+  const cases = [kase("PRICE", "2026-03-10T17:00:00Z"), kase("PLAIN", "2026-03-12T17:00:00Z"), kase("WAIT", "2026-03-11T17:00:00Z"), kase("BACK", "2026-03-11T17:00:00Z"), kase("LOCKED", "2026-03-11T17:00:00Z"),
+    kase("CHASE", "2026-03-01T17:00:00Z", { sent: "2026-03-02T17:00:00Z" }), kase("DONE", "2026-03-01T17:00:00Z", { sent: "2026-03-03T17:00:00Z" }), kase("OLD", "2026-01-05T17:00:00Z")];
+  return board(cases, events);
+};
+const where = (groups) => Object.fromEntries(Object.entries(groups).flatMap(([lane, items]) => items.map((item) => [item.caseId, lane])));
+const tab = (html, key) => html.split(`<div class="pv-tab" data-tab="${key}"`)[1].split('<div class="pv-tab"')[0];
+
+test("every request sits in exactly one list, and nothing leaves the page", () => {
+  useOrg({ domain: "shop.example" });
+  const { groups } = boardLanes(world());
+  assert.deepEqual(where(groups), { PRICE: "needs-pricing", PLAIN: "needs-pricing", BACK: "needs-pricing", WAIT: "waiting", LOCKED: "confirm", CHASE: "needs-follow-up", DONE: "sent", OLD: "older" });
+  const html = renderLanes(world());
+  for (const id of ["PRICE", "PLAIN", "BACK", "WAIT", "LOCKED", "CHASE", "DONE", "OLD"]) assert.equal(html.split(`id="case-${id}"`).length, 2, `${id} is on the page once`);
+});
+
+test("a request older than the age rule is kept under Everything else, not in a list to act on", () => {
+  useOrg({ domain: "shop.example" });
+  const html = renderLanes(world());
+  assert.ok(tab(html, "more").includes('id="case-OLD"'));
+  assert.ok(!tab(html, "needs-pricing").includes('id="case-OLD"'));
+  assert.match(html, new RegExp(`Older than ${AGE_DAYS} days, no customer word since`));
+});
+
+test("a row says what our reply without a price did, and only when the mail check said", () => {
+  useOrg({ domain: "shop.example" });
+  const html = renderLanes(world());
+  const rowOf = (id) => html.split(`id="case-${id}"`)[1].split('<tr class="pv-detail"')[0];
+  assert.match(rowOf("PRICE"), /Acknowledged 8 days ago/);
+  assert.match(rowOf("PLAIN"), /We replied Mar 12/, "a reply with no label is shown, and sorted nowhere");
+  assert.match(rowOf("BACK"), /Customer answered Mar 13/);
+  assert.match(rowOf("LOCKED"), /Reply could not be read/);
+  assert.ok(tab(html, "waiting").includes('id="case-WAIT"'));
+  assert.match(tab(html, "waiting"), /asks for the drawing/);
+  assert.ok(tab(html, "confirm").includes('id="case-LOCKED"'), "a reply nobody could read is to confirm, never sent");
+});
+
+test("the page carries the board's own warnings, its refresh check and the links to the other pages", () => {
+  useOrg({ domain: "shop.example" });
+  const stale = { ...world(), claudeMail: { stale: true, cutoff: "2026-03-18T20:00:00Z", failed: [], run: null } };
+  const html = renderLanes(stale);
+  assert.match(html, /<div class="status alert">[^<]*mail check last reached/);
+  assert.match(html, /<span class="pill alert">Needs attention<\/span>/);
+  assert.match(html, /id="board-stale"/);
+  assert.match(html, /document\.getElementById\("board-stale"\)/);
+  assert.match(html, /<a href="CLAUDE-DECISIONS-CARDS\.html">Card view<\/a>/);
+  assert.match(html, /board code abc1234/);
+  assert.match(renderLanes(world()), /<span class="pill warn">4 waiting on us<\/span>/);
+});
+
+test("text from a customer or an email never becomes markup", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases[0].customer = 'Acme <img src=x onerror="alert(1)">';
+  b.mailPlacements[0].event.subject = "<script>alert(2)</script>";
+  b.mailPlacements[1].event.note = '"><script>alert(3)</script>';
+  const html = renderLanes(b);
+  assert.ok(!html.includes("<img src=x"));
+  assert.ok(!html.includes("<script>alert("));
+  assert.ok(html.includes("Acme &lt;img src=x"));
+});

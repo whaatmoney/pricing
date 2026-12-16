@@ -1,0 +1,274 @@
+// A read-only second reading of the built board: it changes no case, no
+// decision and no stored message. It answers one question per request: who
+// owes the next step, and why. It adds three things the board's own placement
+// does not have:
+//   1. a thread link: a message with no part or RFQ number still belongs to a
+//      request when it is in the email thread the request came in on;
+//   2. the front desk's chat chases checked against the mail (answered, on a
+//      request, or still open), the way email chases already are;
+//   3. lanes: pricing owed, follow-up owed, to confirm, order and support,
+//      protected, withdrawn, sent.
+// Nothing is closed on a guess: a quote seen only by its thread moves a
+// request to "confirm", never to "sent".
+import { subjectKey, ASKING_KINDS, linkParts } from "./claude-mail.js";
+import { caseGroup, triageGroup } from "./board.js";
+import { ownDomain } from "./org.js";
+
+const { eventTokens, caseTokens, sharesToken, caseDomains, rfqDigits, caseRfqNumbers } = linkParts;
+const lower = (value) => String(value || "").trim().toLowerCase();
+const ms = (iso) => { const t = Date.parse(iso || ""); return Number.isNaN(t) ? null : t; };
+const letters = (text) => String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+// One key per thread whatever the punctuation: "Clean and Pack." and the
+// front desk's "Clean and Pack" are one thread.
+export const threadKey = (subject) => letters(subjectKey(subject));
+
+export const LANES = ["needs-pricing", "waiting", "needs-follow-up", "confirm", "protected", "order-support", "set-aside", "withdrawn", "sent"];
+const HOUR = 3600e3;
+// A customer who writes after the quote keeps the request in the follow-up
+// list this long. The same length as the board's age rule, so a question
+// nobody answered is never moved to "sent" while it is still recent.
+export const FOLLOW_DAYS = 30;
+
+// A customer telling QPC to drop a request. Read from the mail check's own
+// one-line note; a later ask from the customer on the same request undoes it.
+const DROP = /\bdisregard\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\b(?:it'?s|it is|this is|is now)\s+a\s+no[- ]bid\b|\bwithdr[ae]w\w*\b|\bcancel(?:s|led|ed|ling)?\s+(?:the\s+|this\s+|that\s+|our\s+)?(?:rfq|request|quote|inquiry)\b|\bno longer (?:need|require)/i;
+// "Will you quote or no bid?" asks; it withdraws nothing.
+const ASKS = /\?|\b(?:if|whether|asks?|asking|or no[- ]bid|advise|let (?:us|me) know)\b/i;
+const withdrawalNote = (event) => String(event.note || "").split(/(?<=[.;!])\s+/).some((sentence) => DROP.test(sentence) && !ASKS.test(sentence.replace(/["“][^"”]*["”]/g, "")));
+
+// Work on an order already placed, not a price request: the message names a
+// PO, work order, invoice or shipment and does not ask for a new quote. Such
+// a message is kept and routed; it is counted apart from pricing.
+const ORDER_REF = /\b(?:P\.?O\.?\s*(?:#|no\.?|number)?\s*[:#]?\s*[A-Z]{0,4}-?\d{3,}|POs?\b\s*[:#]|WO\s*[:#]?\s*\d{4,}|work order|purchase orders?|invoice|credit memo|refund|RMA\b)/i;
+const ORDER_WORK = /\b(?:revised PO|updated (?:PO|order)|sends? (?:the |a |an |revised |updated |expedited? )?(?:PO|POs|purchase order|order)|order (?:received|update|timing)|expedite (?:accepted|authorized|declined|selected|tier|option|fee)|selects? (?:the |an )?.*expedite|ship(?:ped|ping|ment|s)?\b|pick[- ]?up|ECD\b|completion date|delivery|receipt|supplier form|NDA\b|holiday schedule|onboarding|account setup|labels?\b|paperwork|callback|call back|schedul\w+ (?:a |the )?(?:call|meeting))\b/i;
+const NEW_PRICE = /\b(?:asks? (?:for |QPC (?:for|to) )?(?:a |an |the )?(?:quote|pricing|price|cost|estimate)\b(?! (?:for|of|on) (?:the |an? )?expedit)|please quote|RFQ\b|request for quot|re-?quote|budgetary)\b/i;
+export function isOrderWork(item) {
+  if (item.kind === "rfq" || item.kind === "secure") return false;
+  const subject = String(item.subject || ""), note = String(item.note || "");
+  const named = ORDER_REF.test(subject) || ORDER_REF.test(note);
+  const work = ORDER_WORK.test(note) || ORDER_WORK.test(subject);
+  if (!named && !work) return false;
+  // A PO thread that asks for a new price stays a pricing matter.
+  if (NEW_PRICE.test(note) && !named) return false;
+  return true;
+}
+
+// The front desk writes the company from the phone ("Acme tool"); mail gives
+// a domain ("acmetooling.com") and the request a full name. They agree
+// when one name, letters only, sits inside the other.
+function companyAgrees(company, names) {
+  const want = letters(company);
+  if (want.length < 3) return false;
+  return names.map(letters).filter((name) => name.length >= 3).some((name) => name.includes(want) || want.includes(name));
+}
+const domainLabel = (domain) => String(domain || "").split(".")[0];
+
+export function reconcile(board, { sourceIds = () => [], overrides = {}, now = new Date(board.generatedAt) } = {}) {
+  const events = [...(board.mailPlacements || [])].map((placement) => placement.event).sort((a, b) => (ms(a.at) - ms(b.at)) || String(a.id).localeCompare(String(b.id)));
+  const byId = new Map();
+  for (const event of events) { byId.set(event.id, event); if (event.itemId) byId.set(event.itemId, event); }
+  const placeOf = new Map((board.mailPlacements || []).map((placement) => [placement.event.id, placement]));
+  const windowStart = now.getTime() - FOLLOW_DAYS * 86400e3;
+
+  // ---- each request: its thread and its numbers ----------------------------
+  const sourceOf = new Map();
+  const cases = [...board.cases].sort((a, b) => String(a.caseId).localeCompare(String(b.caseId))).map((kase) => {
+    const sources = sourceIds(kase).map((id) => byId.get(id)).filter(Boolean);
+    const keys = new Set([...sources.map((event) => threadKey(event.subject)), kase.email?.subject ? threadKey(kase.email.subject) : null].filter(Boolean));
+    for (const event of sources) sourceOf.set(event.id, kase.caseId);
+    // Whole identifiers written in the request's own reference ("job G40176"),
+    // for an RFQ number the mail check logged that no "RFQ 1234" pattern holds.
+    const named = new Set(String([kase.reference, kase.monitorReference].join(" ")).toUpperCase().split(/[^A-Z0-9-]+/).filter((word) => word.length >= 5 && /\d/.test(word)));
+    return { kase, domains: caseDomains(kase), tokens: caseTokens({ lines: kase.lines, reference: kase.reference, monitorReference: kase.monitorReference }), rfqs: caseRfqNumbers(kase), named, keys, asked: ms(kase.askedAt), group: caseGroup(kase), linked: [], chats: [] };
+  });
+  const byCase = new Map(cases.map((entry) => [entry.kase.caseId, entry]));
+
+  // The requests a message belongs to. A number decides when there is one: a
+  // message naming numbers that are not the request's is not the request's,
+  // whatever its thread. With no number, the thread decides.
+  function casesOf(event) {
+    const forced = overrides[event.id];
+    if (forced) return { entries: forced.caseId && byCase.has(forced.caseId) ? [byCase.get(forced.caseId)] : [], by: "correction", shared: 0 };
+    // The very email a request was built from is that request's.
+    if (sourceOf.has(event.id)) return { entries: [byCase.get(sourceOf.get(event.id))], by: "source", shared: 0 };
+    const domain = lower(event.customerDomain);
+    const tokens = eventTokens(event);
+    const mine = cases.filter((entry) => entry.domains.includes(domain));
+    // Numbers decide only when they are a known request's. Numbers no request
+    // of this customer has (a quote number, a size) leave it to the thread.
+    const spelled = (event.rfqNumbers || []).map((number) => String(number).toUpperCase().replace(/\s+/g, "")).filter((number) => number.length >= 5);
+    const byName = mine.filter((entry) => spelled.some((number) => entry.named.has(number)));
+    if (byName.length && !mine.some((entry) => sharesToken(tokens, entry.tokens))) {
+      if (byName.length > 1 && event.kind !== "quote-sent") { const open = byName.filter((entry) => entry.group !== "sent"); return { entries: open.length ? open : [[...byName].sort((a, b) => (b.asked || 0) - (a.asked || 0))[0]], by: "number", shared: 0 }; }
+      return { entries: byName, by: "number", shared: 0 };
+    }
+    if (tokens.length && mine.some((entry) => sharesToken(tokens, entry.tokens))) {
+      const numbers = (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
+      const hits = mine.filter((entry) => sharesToken(tokens, entry.tokens) && !(numbers.length && entry.rfqs.length && !numbers.some((number) => entry.rfqs.includes(number))));
+      // One email can price several requests, so a quote keeps every request it
+      // names. A customer's message goes to one place: the request whose thread
+      // it is in, else the ones still open, else the newest.
+      if (hits.length > 1 && event.kind !== "quote-sent") {
+        const key = threadKey(event.subject);
+        const sameThread = hits.filter((entry) => entry.keys.has(key));
+        const stillOpen = hits.filter((entry) => entry.group !== "sent");
+        const narrowed = sameThread.length ? sameThread : stillOpen.length ? stillOpen : [[...hits].sort((a, b) => (b.asked || 0) - (a.asked || 0))[0]];
+        return { entries: narrowed, by: "number", shared: 0 };
+      }
+      return { entries: hits, by: "number", shared: 0 };
+    }
+    const key = threadKey(event.subject);
+    const inThread = mine.filter((entry) => key && entry.keys.has(key) && entry.asked != null && ms(event.at) >= entry.asked - HOUR);
+    if (inThread.length <= 1) return { entries: inThread, by: "thread", shared: 0 };
+    // Several requests came in under one subject ("RFQ"): the newest one asked
+    // before the message is the likeliest, and the row says the thread is shared.
+    const newest = [...inThread].sort((a, b) => b.asked - a.asked)[0];
+    return { entries: [newest], by: "thread", shared: inThread.length };
+  }
+  const unlinked = [];
+  for (const event of events) {
+    const { entries, by, shared } = casesOf(event);
+    if (!entries.length) { unlinked.push(event); continue; }
+    for (const entry of entries) entry.linked.push({ event, by, shared });
+  }
+
+  // ---- front desk chat chases against the mail ------------------------------
+  const chatRows = [];
+  for (const thread of [...(board.chasing?.unmatched || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
+    const key = threadKey(thread.subject);
+    const forced = overrides[`chat:${thread.id}`];
+    const sameThread = events.filter((event) => key.length >= 3 && (threadKey(event.subject) === key || (key.length >= 10 && threadKey(event.subject).includes(key))));
+    const agreeing = sameThread.filter((event) => companyAgrees(thread.company, [domainLabel(event.customerDomain), ...cases.filter((entry) => entry.domains.includes(lower(event.customerDomain))).map((entry) => entry.kase.customer)]));
+    const domains = [...new Set(agreeing.map((event) => lower(event.customerDomain)))];
+    const threads = [...new Set(agreeing.map((event) => `${lower(event.customerDomain)}|${threadKey(event.subject)}`))];
+    const row = { thread, key, domain: domains.length === 1 ? domains[0] : null, mailThread: threads.length === 1 ? threads[0] : null, candidates: [] };
+    if (forced) { row.forced = forced; row.caseIds = forced.caseId ? [forced.caseId] : []; }
+    else if (row.mailThread) {
+      const at = ms(thread.firstAt) ?? ms(thread.lastAt);
+      const near = agreeing.filter((event) => Math.abs(ms(event.at) - at) <= 21 * 86400e3);
+      row.events = near;
+      // The request behind the newest message the chase could be about.
+      const upTo = [...near].filter((event) => ms(event.at) <= (ms(thread.lastAt) ?? at) + HOUR).sort((a, b) => ms(b.at) - ms(a.at));
+      const hit = upTo.map((event) => casesOf(event).entries).find((entries) => entries.length) || [];
+      const open = hit.filter((entry) => entry.group !== "sent");
+      row.caseIds = (open.length ? open : hit).sort((a, b) => (b.asked || 0) - (a.asked || 0)).slice(0, 1).map((entry) => entry.kase.caseId);
+    } else {
+      row.caseIds = [];
+      // No one thread to tie it to: show what could answer it, and decide nothing.
+      const sameCompany = events.filter((event) => event.kind === "quote-sent" && ms(event.at) > (ms(thread.firstAt) ?? 0) && companyAgrees(thread.company, [domainLabel(event.customerDomain)]));
+      row.candidates = sameCompany.slice(-3).map((event) => ({ at: event.at, subject: event.subject, note: event.note, why: threads.length > 1 ? "several threads share this subject" : "same company, different subject" }));
+    }
+    for (const caseId of row.caseIds) byCase.get(caseId)?.chats.push(thread);
+    chatRows.push(row);
+  }
+
+  // ---- each request's state -------------------------------------------------
+  const items = [];
+  for (const entry of cases) {
+    const { kase } = entry;
+    const linked = entry.linked.filter(({ event }) => entry.asked == null || ms(event.at) >= entry.asked - HOUR);
+    const asks = linked.filter(({ event }) => ASKING_KINDS.has(event.kind));
+    const quotes = linked.filter(({ event }) => event.kind === "quote-sent");
+    const drops = linked.filter(({ shared }) => !shared).filter(({ event, by }) => event.kind !== "quote-sent" && event.kind !== "ack" && lower(event.from).split("@")[1] !== ownDomain() && withdrawalNote(event));
+    const chatAt = entry.chats.map((thread) => ms(thread.lastAt)).filter(Boolean).sort((a, b) => b - a)[0] || null;
+    const boardSentAt = ms(kase.progress?.find?.((step) => step.key === "sent" && step.done)?.at);
+    const firstQuoteAt = [boardSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => a - b)[0] || null;
+    const lastQuoteAt = [ms(kase.lastSentAt), boardSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
+    const lastAsk = [...asks].sort((a, b) => ms(b.event.at) - ms(a.event.at))[0] || null;
+    const lastCustomerAt = [lastAsk ? ms(lastAsk.event.at) : null, chatAt, kase.mailChase ? ms(kase.mailChase.at) : null, kase.followup ? ms(kase.followup.lastAt) : null].filter(Boolean).sort((a, b) => b - a)[0] || null;
+    const lastDrop = [...drops].sort((a, b) => ms(b.event.at) - ms(a.event.at))[0] || null;
+    const reminders = [
+      ...asks.filter(({ event }) => event.kind === "followup").map(({ event }) => ({ source: "email", at: event.at, note: event.note })),
+      ...entry.chats.map((thread) => ({ source: "front desk chat", at: thread.lastAt, note: thread.note || thread.label })),
+      ...(kase.followup && !entry.chats.includes(kase.followup) ? [{ source: "front desk chat", at: kase.followup.lastAt, note: kase.followup.note || kase.followup.label }] : []),
+    ].sort((a, b) => ms(a.at) - ms(b.at));
+    const shared = Math.max(0, ...linked.map((link) => link.shared));
+    const threadQuotes = quotes.filter(({ by }) => by !== "number");
+    let lane, reason;
+    const proven = entry.group === "sent";
+    const cameBack = lastCustomerAt && lastQuoteAt && lastCustomerAt > lastQuoteAt && lastCustomerAt >= windowStart;
+    const lastWords = lastAsk && ms(lastAsk.event.at) === lastCustomerAt ? lastAsk.event.note : (reminders.at(-1)?.note || "");
+    if (lastDrop && !(lastAsk && ms(lastAsk.event.at) > ms(lastDrop.event.at))) {
+      lane = "withdrawn"; reason = `Customer withdrew it: ${lastDrop.event.note}`;
+    } else if (proven) {
+      if (cameBack) { lane = "needs-follow-up"; reason = `Quote went out; the customer wrote again after it: ${lastWords}`; }
+      else { lane = "sent"; reason = kase.state; }
+    } else if (kase.reopened) {
+      lane = "needs-follow-up"; reason = kase.state;
+    } else if (quotes.length) {
+      const first = [...quotes].sort((a, b) => ms(a.event.at) - ms(b.event.at))[0];
+      if (cameBack) { lane = "needs-follow-up"; reason = `A QPC price went out in this thread; the customer wrote again after it: ${lastWords}`; }
+      else { lane = "confirm"; reason = `A QPC price went out in this request's email thread (${first.event.note}). Confirm it covers every line${shared > 1 ? `; ${shared} requests share this subject` : ""}.`; }
+    } else if (entry.group === "decided") {
+      lane = "confirm"; reason = "Price decided; no quote seen going out. Confirm it was sent.";
+    } else {
+      lane = "needs-pricing"; reason = entry.group === "facts" ? "No price yet: a fact is missing" : "Ready for a price decision";
+    }
+    // Our own replies without a price, as the mail check labelled them. They
+    // move a request only out of "needs pricing", and only two ways: the last
+    // reply asked the customer for something and the customer has not written
+    // since (waiting), or the last reply could not be read and may be the
+    // quote (confirm). A receipt or a reply with no label moves nothing.
+    const replies = linked.filter(({ event }) => event.kind === "ack").map(({ event }) => event).sort((a, b) => (ms(a.at) - ms(b.at)) || String(a.id).localeCompare(String(b.id)));
+    const lastReply = replies.at(-1) || null, firstReceipt = replies.find((event) => event.reply === "receipt") || null;
+    const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
+    const wroteAfter = (event) => linked.some((link) => ASKING_KINDS.has(link.event.kind) && ms(link.event.at) > ms(event.at)) || Boolean(chatAt && chatAt > ms(event.at));
+    const brief = (event) => (event ? { at: event.at, from: event.from || null, note: event.note || "", kind: event.reply || null, id: event.id } : null);
+    if (lane === "needs-pricing" && lastReply) {
+      if (lastReply.reply === "asked" && !wroteAfter(lastReply)) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${lastReply.note || "no note"}`; }
+      else if (lastReply.reply === "unread") { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${lastReply.note || "no note"}`; }
+    }
+    items.push({
+      key: `case:${kase.caseId}`, type: "request", lane, reason, customer: kase.customer, reference: kase.reference, caseId: kase.caseId, boardState: kase.state, boardGroup: entry.group,
+      asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: lastQuoteAt ? new Date(lastQuoteAt).toISOString() : null,
+      lastCustomerRequest: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, reminders, shared,
+      // Things to check that change no lane.
+      flags: [kase.lines.some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null].filter(Boolean),
+      quoteMessageIds: quotes.map(({ event }) => event.id),
+      reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(firstReceipt), answered: lastAsked && wroteAfter(lastAsked) ? brief(lastAsked) : null, unread: lastReply.reply === "unread" } : null,
+      evidence: linked.map(({ event, by }) => ({ id: event.id, at: event.at, kind: event.kind, by })), threadQuoteCount: threadQuotes.length,
+    });
+  }
+
+  // ---- what is left with no request: mail rows and chat chases ---------------
+  const setAside = (key, lastAt) => { const entry = (board.triage || {})[key]; return entry && (!lastAt || String(lastAt) <= String(entry.at)) ? entry : null; };
+  const chatByMailThread = new Map(chatRows.filter((row) => row.mailThread).map((row) => [row.mailThread, row]));
+  const usedChat = new Set();
+  for (const row of [...(board.mailFound || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
+    const key = `mail:${row.id}`;
+    const base = { key, type: "message", customer: row.monitor?.customer || row.customerDomain, reference: row.subject, sourceRow: { kind: "mail", id: row.id }, lastCustomerRequest: row.at, firstPriceSent: null, lastPriceSent: null, reminders: [], candidates: [] };
+    const { entries, by } = casesOf(row);
+    if (entries.length) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
+    const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
+    if (chat) { usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label }); }
+    const triage = row.kind === "followup" || row.kind === "question" ? null : setAside(`mail|${row.customerDomain}|${String(row.subject).replace(/^(re|fw|fwd):\s*/gi, "")}`, row.at);
+    // A price that went out in the same thread after the message.
+    const answer = events.find((event) => event.kind === "quote-sent" && lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(event.at) > ms(row.at));
+    let lane, reason;
+    if (triage) { lane = /protected/i.test(triageGroup(triage.reason)) ? "protected" : "set-aside"; reason = `Set aside (${triageGroup(triage.reason)}): ${triage.reason}`; }
+    else if (row.kind === "secure") { lane = "protected"; reason = "Protected message: someone with access has to open it"; }
+    else if (answer) { lane = "confirm"; reason = `A QPC price went out in this thread after it (${answer.note}). Confirm it answers this.`; base.firstPriceSent = answer.at; }
+    else if (isOrderWork(row)) { lane = "order-support"; reason = `About an existing order, not a new price: ${row.note}`; }
+    else if (row.kind === "rfq") { lane = "needs-pricing"; reason = `New request, no price page yet: ${row.note}`; }
+    else { lane = "needs-follow-up"; reason = `${row.kind === "followup" ? "Customer is chasing" : "Customer asked"}: ${row.note}`; }
+    if (row.kind === "followup") base.reminders.unshift({ source: "email", at: row.at, note: row.note });
+    items.push({ ...base, lane, reason, replied: row.reply ? row.reply.at : null });
+  }
+  for (const row of chatRows) {
+    const { thread } = row;
+    const key = `chat:${thread.id}`;
+    const base = { key, type: "front desk chase", customer: thread.company, reference: thread.subject, sourceRow: { kind: "chat", id: thread.id }, lastCustomerRequest: thread.lastAt, firstPriceSent: null, lastPriceSent: null, reminders: [{ source: "front desk chat", at: thread.lastAt, note: thread.note || thread.label }], candidates: row.candidates };
+    if (row.caseIds.length) { items.push({ ...base, lane: null, mergedInto: `case:${row.caseIds[0]}`, reason: `Reminder on ${row.caseIds[0]}${row.forced ? " (corrected by hand)" : ""}` }); continue; }
+    if (usedChat.has(thread.id)) { const mail = (board.mailFound || []).find((item) => `${lower(item.customerDomain)}|${threadKey(item.subject)}` === row.mailThread); items.push({ ...base, lane: null, mergedInto: `mail:${mail.id}`, reason: "Same thread as the customer's own email" }); continue; }
+    const after = (row.events || []).filter((event) => event.kind === "quote-sent" && ms(event.at) > ms(thread.lastAt));
+    if (after.length) { items.push({ ...base, lane: "sent", reason: `Answered: a QPC price went out in this thread after the chase (${after[0].note})`, firstPriceSent: after[0].at }); continue; }
+    const before = (row.events || []).filter((event) => event.kind === "quote-sent");
+    if (before.length) { items.push({ ...base, lane: "needs-follow-up", reason: `A price went out ${before.at(-1).at.slice(0, 10)}; the customer chased after it. Check receipt and scope before resending.`, firstPriceSent: before[0].at }); continue; }
+    items.push({ ...base, lane: "needs-follow-up", reason: row.candidates.length ? `Front desk chase with no certain match. Possible answer: ${row.candidates.map((candidate) => `${candidate.at.slice(0, 10)} "${candidate.subject}" (${candidate.why})`).join("; ")}` : "Front desk chase; no reply with a price found" });
+  }
+
+  const shown = items.filter((item) => item.lane);
+  const counts = Object.fromEntries(LANES.map((lane) => [lane, shown.filter((item) => item.lane === lane).length]));
+  const quoteMessages = new Set(events.filter((event) => event.kind === "quote-sent").map((event) => event.id));
+  return { items, counts, merged: items.filter((item) => item.mergedInto).length, quoteMessages: quoteMessages.size, unlinkedQuotes: unlinked.filter((event) => event.kind === "quote-sent").length };
+}
