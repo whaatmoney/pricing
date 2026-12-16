@@ -225,9 +225,11 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const answeredAt = proven ? (knownQuoteAt || entry.asked || lastQuoteAt) : lastQuoteAt;
     const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;
     const lastWords = lastInbound && ms(lastInbound.event.at) === lastCustomerAt ? lastInbound.event.note : (reminders.at(-1)?.note || "");
-    if (lastDrop && !heardAt.some((at) => at > ms(lastDrop.event.at))) {
-      lane = "withdrawn"; reason = `Customer withdrew it: ${lastDrop.event.note}`;
-    } else if (proven) {
+    // Wording never moves a request (owner's choice): a note that reads like
+    // a withdrawal is shown as a label on the row, in the list it would be in
+    // anyway, for a person to judge.
+    const looksWithdrawn = lastDrop && !heardAt.some((at) => at > ms(lastDrop.event.at)) ? lastDrop.event : null;
+    if (proven) {
       if (cameBack) { lane = "needs-follow-up"; reason = `Quote went out; the customer wrote again after it: ${lastWords}`; }
       else { lane = "sent"; reason = kase.state; }
     } else if (kase.reopened) {
@@ -267,7 +269,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: lastQuoteAt ? new Date(lastQuoteAt).toISOString() : null,
       lastCustomerRequest: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, lastHeard: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, reminders, shared,
       // Things to check that change no lane.
-      flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null].filter(Boolean),
+      flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null, looksWithdrawn ? "may be withdrawn" : null].filter(Boolean),
+      looksWithdrawn: looksWithdrawn ? { at: looksWithdrawn.at, note: looksWithdrawn.note || "", id: looksWithdrawn.id } : null,
       quoteMessageIds: quotes.map(({ event }) => event.id),
       reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(firstReceipt), answered: lastAsked && wroteAfter(lastAsked) ? brief(lastAsked) : null, waitingOn: brief(waitingOn), unreadReply: brief(unreadReply), unread: Boolean(unreadReply) } : null,
       evidence: linked.map(({ event, by }) => ({ id: event.id, at: event.at, kind: event.kind, by })), threadQuoteCount: threadQuotes.length,
@@ -301,13 +304,16 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     if (triage) { lane = /protected/i.test(triageGroup(triage.reason)) ? "protected" : "set-aside"; reason = `Set aside (${triageGroup(triage.reason)}): ${triage.reason}`; }
     else if (row.kind === "secure") { lane = "protected"; reason = "Protected message: someone with access has to open it"; }
     else if (answer) { lane = "confirm"; reason = `A QPC price went out in this thread after it (${answer.note}). Confirm it answers this.`; base.firstPriceSent = answer.at; }
-    else if (isOrderWork(row)) { lane = "order-support"; reason = `About an existing order, not a new price: ${row.note}`; }
     else if (row.kind === "rfq") { lane = "needs-pricing"; reason = `New request, no price page yet: ${row.note}`; }
     else { lane = "needs-follow-up"; reason = `${row.kind === "followup" ? "Customer is chasing" : "Customer asked"}: ${row.note}`; }
     if (row.kind === "followup") base.reminders.unshift({ source: "email", at: row.at, note: row.note });
     // Our own replies in the same thread, read the way a request's are.
     const sameThread = events.filter((event) => lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(event.at) > ms(row.at));
-    const replies = sameThread.filter((event) => event.kind === "ack");
+    // A reply that names a part or RFQ number this message does not is about
+    // something else in the same thread, and moves nothing here.
+    const mine = eventTokens(row);
+    const aboutThis = (event) => { const theirs = eventTokens(event); return !theirs.length || !mine.length || theirs.some((token) => mine.includes(token)); };
+    const replies = sameThread.filter((event) => event.kind === "ack" && aboutThis(event));
     const lastReply = replies.at(-1) || null;
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
@@ -317,7 +323,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       if (unreadReply) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
       else if (waitingOn) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
     }
-    items.push({ ...base, lane, reason, replied: row.reply ? row.reply.at : null, quoteMessageIds: answer ? [answer.id] : [],
+    // Order work is a label too, never a move.
+    const flags = [lane !== "protected" && lane !== "set-aside" && isOrderWork(row) ? "may be order work" : null].filter(Boolean);
+    items.push({ ...base, lane, reason, flags, replied: row.reply ? row.reply.at : null, quoteMessageIds: answer ? [answer.id] : [],
       reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(replies.find((event) => event.reply === "receipt") || null), answered: lastAsked && heard(lastAsked) ? brief(lastAsked) : null, waitingOn: brief(waitingOn), unreadReply: brief(unreadReply), unread: Boolean(unreadReply) } : null });
   }
   for (const row of chatRows) {
@@ -340,8 +348,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const key = `monitor:${row.customer}|${row.reference}`;
     if (monitorSeen.has(row.reference) || items.some((item) => item.key === key)) continue;
     const triage = setAside(`monitor|${row.customer}|${row.reference}`, row.lastActivityAt);
-    const lane = triage ? (/protected/i.test(triageGroup(triage.reason)) ? "protected" : "set-aside") : list === "withoutPage" && row.pricing === false ? "order-support" : into;
-    items.push({ key, type: "message", customer: row.customer, reference: row.reference, sourceRow: { kind: "monitor", id: row.reference }, link: row.rfqLink || null, due: row.dueDate || null, lane,
+    const lane = triage ? (/protected/i.test(triageGroup(triage.reason)) ? "protected" : "set-aside") : into;
+    items.push({ key, type: "message", customer: row.customer, reference: row.reference, sourceRow: { kind: "monitor", id: row.reference }, link: row.rfqLink || null, due: row.dueDate || null, lane, flags: [!triage && list === "withoutPage" && row.pricing === false ? "may be order work" : null].filter(Boolean),
       reason: triage ? `Set aside (${triageGroup(triage.reason)}): ${triage.reason}` : `${why}: ${row.status || "no status recorded"}`, lastCustomerRequest: row.lastActivityAt || null, firstPriceSent: null, lastPriceSent: null, reminders: [], candidates: [] });
   }
 

@@ -30,7 +30,7 @@ const usd = (n) => (typeof n === "number" ? `$${n.toLocaleString("en-US", { mini
 const AMOUNT = /\$\s?\d[\d,]*(?:\.\d+)?/;
 const PRICE = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:\/\s?(?:ea|each|pc|piece|lot|unit)\b|each\b|ea\b|per (?:piece|each|lot|part)\b))?/gi;
 const bold = (text) => esc(text).replace(/\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:\/\s?|per |each|ea\b)[a-z]*)?/gi, (m) => `<b>${m}</b>`);
-const FLAG = (flag) => String(flag).replace(/^(\d+) requests share this email subject$/, "$1 requests in this one email thread").replace(/^a line has no quantity$/, "Quantity missing on a line");
+const FLAG = (flag) => String(flag).replace(/^(\d+) requests share this email subject$/, "$1 requests in this one email thread").replace(/^a line has no quantity$/, "Quantity missing on a line").replace(/^may be withdrawn$/, "Customer may have withdrawn this").replace(/^may be order work$/, "May be about an order, not a price");
 const KIND = { rfq: "Request", followup: "Customer chase", question: "Customer question", "quote-sent": "Our price", ack: "Our reply", secure: "Protected message", other: "Message" };
 const BASIS = { quote: ["ok", "Our previous quote"], po: ["ok", "Accepted order"], other: ["warn", "Other history"], method: ["muted", "Calculator, no price history"] };
 // The pricing step's own terms, in plain words, wherever a person reads them.
@@ -226,6 +226,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
     const detail = `<div class="pv-panel">${why && !["confirm", "sent", "waiting"].includes(lane) ? `<p class="hint${lane === "needs-follow-up" ? "" : " quiet"}">${ICON.alert}<span>${esc(why)}</span></p>` : ""}
       ${lane === "waiting" ? `<p class="hint quiet">${ICON.alert}<span>${esc(person(asked.from))} asked the customer on ${esc(day(asked.at))} and no answer has come in: ${esc(asked.note)}</span></p>` : ""}
       ${unread ? `<p class="hint">${ICON.alert}<span>Our reply went out on ${esc(day(locked.at))} and the mail check could not read it. It may be the quote. ${esc(locked.note)}</span></p>` : lane === "confirm" ? `<p class="hint quiet">${ICON.alert}<span>Seen in this request's email thread, not proven to cover every line. If it did, mark the row done.</span></p>` : ""}
+      ${item.looksWithdrawn ? `<p class="hint">${ICON.alert}<span>The customer may have withdrawn this on ${esc(day(item.looksWithdrawn.at))}: ${esc(item.looksWithdrawn.note)} It stays here until someone marks it done.</span></p>` : ""}
       ${parts.length > 2 ? `<p class="parts">${esc(parts.slice(0, 12).join(" · "))}${parts.length > 12 ? ` + ${parts.length - 12} more` : ""}</p>` : ""}
       ${lane === "needs-pricing" || lane === "waiting" || (lane === "needs-follow-up" && !quotes.length) ? proposal(kase) : ""}
       ${quoteLines ? `<div class="pv-block"><h4>${lane === "confirm" ? "Price seen" : "Quote sent"}</h4>${quoteLines}${quotes.length > 3 ? `<p class="why-not">+ ${quotes.length - 3} earlier price email${quotes.length - 3 === 1 ? "" : "s"}; first ${esc(stamp(quotes[0].at))}</p>` : ""}</div>` : ""}
@@ -285,7 +286,7 @@ ${LANES_STYLE}
   ${TABS.map(([key], i) => `<div class="pv-tab" data-tab="${key}"${i ? " hidden" : ""}><section class="group">${table(key)}</section></div>`).join("\n")}
   <div class="pv-tab" data-tab="more" hidden>
     <div class="pv-jump">${MORE.filter(([key]) => count(key)).map(([key, label]) => `<a class="btn ghost" href="#${key}-title">${esc(label)} <small>${count(key)}</small></a>`).join("")}</div>
-    ${MORE.map(([key, label]) => `<section class="group" aria-labelledby="${key}-title"><div class="group-head"><h2 id="${key}-title">${esc(label)}</h2><span class="count">${count(key)}</span></div>${table(key)}</section>`).join("\n")}
+    ${MORE.filter(([key]) => count(key) || key === "older").map(([key, label]) => `<section class="group" aria-labelledby="${key}-title"><div class="group-head"><h2 id="${key}-title">${esc(label)}</h2><span class="count">${count(key)}</span></div>${table(key)}</section>`).join("\n")}
   </div>
   ${freshFooter(board, badge)}
 </main>

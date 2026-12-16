@@ -53,7 +53,9 @@ test("a withdrawal closes only the request whose number it names; asking 'quote 
   ];
   const cases = [kase("ACME-5001", "2026-03-10T17:00:00Z", { reference: "RFQ 5001", parts: ["AB-1000"] }), kase("ACME-5002", "2026-03-10T18:00:00Z", { reference: "RFQ 5002", parts: ["CD-2000"] })];
   const result = reconcile(board(cases, events), { sourceIds: (k) => (k.caseId === "ACME-5001" ? ["m1"] : ["m2"]) });
-  assert.equal(item(result, "case:ACME-5001").lane, "withdrawn");
+  assert.equal(item(result, "case:ACME-5001").lane, "needs-pricing", "wording never moves a request");
+  assert.deepEqual(item(result, "case:ACME-5001").flags, ["may be withdrawn"]);
+  assert.deepEqual(item(result, "case:ACME-5002").flags, []);
   assert.equal(item(result, "case:ACME-5002").lane, "needs-pricing");
 });
 
@@ -102,7 +104,9 @@ test("a receipt or an unlabelled reply moves nothing; a reply that could not be 
 test("a refusal to cancel, a part of the request dropped or a new ask withdraws nothing", () => {
   const drop = (note) => {
     const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note })];
-    return item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+    const found = item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], events), { sourceIds: () => ["m1"] }), "case:ACME-1");
+    assert.equal(found.lane, "needs-pricing", "wording never moves a request");
+    return found.flags.includes("may be withdrawn") ? "withdrawn" : "needs-pricing";
   };
   assert.equal(drop("Says to disregard this RFQ."), "withdrawn");
   assert.equal(drop("Says they no longer need the quote."), "withdrawn");
@@ -169,7 +173,8 @@ test("a request only the mail monitor lists gets a row of its own", () => {
   const b = { ...board([], []), monitor: { withoutPage: [row("RFQ 7001"), row("PO 7002 paperwork", { pricing: false })], owed: [row("RFQ 7003")], openAfterQuote: [row("RFQ 7004")] } };
   const result = reconcile(b);
   assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7001").lane, "needs-pricing");
-  assert.equal(item(result, "monitor:Acme Tooling Inc.|PO 7002 paperwork").lane, "order-support");
+  assert.equal(item(result, "monitor:Acme Tooling Inc.|PO 7002 paperwork").lane, "needs-pricing");
+  assert.deepEqual(item(result, "monitor:Acme Tooling Inc.|PO 7002 paperwork").flags, ["may be order work"]);
   assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7003").lane, "needs-pricing");
   assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7004").lane, "needs-follow-up");
 });
@@ -222,7 +227,9 @@ test("a sent request with no dated quote of its own is not cleared by the board'
 test("the withdrawal list is narrow: only a plain statement about the whole request, with nothing else asked", () => {
   const drop = (note, more = [], extra = {}) => {
     const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Re: Need quote", { partNumbers: ["AB-1000"], note }), ...more];
-    return item(reconcile(board([{ ...kase("ACME-1", "2026-03-10T17:00:00Z"), ...extra }], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+    const found = item(reconcile(board([{ ...kase("ACME-1", "2026-03-10T17:00:00Z"), ...extra }], events), { sourceIds: () => ["m1"] }), "case:ACME-1");
+    assert.equal(found.lane, "needs-pricing", "wording never moves a request");
+    return found.flags.includes("may be withdrawn") ? "withdrawn" : "needs-pricing";
   };
   for (const note of ["Says to disregard RFQ 5001: \"It's a no bid.\"", "Cancels the request.", "Pat withdrew their request", "They no longer need this quote.", "Says it is a no-bid."]) assert.equal(drop(note), "withdrawn", note);
   for (const note of ["Customer no longer needs the quote urgently.", "No longer needs the quote by Friday; Monday is fine.", "Cancels the request for line 2 only.", "Says to disregard the request if the price is over budget.", "Will not cancel the request.",
@@ -275,4 +282,25 @@ test("a price seen only in the thread does not settle an unreadable reply", () =
     ev("a1", "2026-03-12T17:00:00Z", "ack", "Re: Need quote", { partNumbers: ["AB-1000"], reply: "unread", note: "sent encrypted" }), ev("q2", "2026-03-13T17:00:00Z", "quote-sent", "Re: Need quote", { note: "sends a quote" })];
   const result = reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { sent: "2026-03-11T17:00:00Z", subject: "Need quote" })], events), { sourceIds: () => ["m1"] });
   assert.equal(item(result, "case:ACME-1").lane, "confirm");
+});
+
+test("wording only labels a row: order work stays in its list, and a cancel note naming a near-miss number or sharing a sentence with an ask moves nothing", () => {
+  const po = ev("m5", "2026-03-15T17:00:00Z", "question", "PO 40001", { note: "asks when the order ships" });
+  const row = item(reconcile(board([], [po], { found: [po] })), "mail:m5");
+  assert.equal(row.lane, "needs-follow-up");
+  assert.deepEqual(row.flags, ["may be order work"]);
+  const cheaper = ev("m6", "2026-03-15T17:00:00Z", "question", "PO 40001", { note: "asks whether 200 pieces would be cheaper" });
+  assert.equal(item(reconcile(board([], [cheaper], { found: [cheaper] })), "mail:m6").lane, "needs-follow-up");
+  for (const [note, parts] of [["Please revise pricing and disregard the quote.", ["AB-1000"]], ["Cancels the request.", ["AB-10000"]]]) {
+    const events = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "Need quote", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-12T17:00:00Z", "other", "Different subject", { partNumbers: parts, note })];
+    assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z")], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing", note);
+  }
+});
+
+test("on a request with no price page, a reply about another RFQ number in the same thread moves nothing", () => {
+  const ask = ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ", { rfqNumbers: ["5001"], note: "asks for a quote" });
+  const other = ev("a1", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { rfqNumbers: ["5002"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([], [ask, other], { found: [ask] })), "mail:m1").lane, "needs-pricing");
+  const same = { ...other, rfqNumbers: ["5001"] };
+  assert.equal(item(reconcile(board([], [ask, same], { found: [ask] })), "mail:m1").lane, "waiting");
 });
