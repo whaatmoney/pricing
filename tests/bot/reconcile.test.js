@@ -376,3 +376,18 @@ test("a request under another RFQ number keeps its own row even when the part is
   const same = ev("m3", "2026-03-12T18:00:00Z", "question", "RFQ 77", { partNumbers: ["AB-1000"], rfqNumbers: ["77"], note: "asks about the quote" });
   assert.equal(item(reconcile(board([sent], [same], { found: [same] })), "mail:m3").mergedInto, "case:ACME-77");
 });
+
+test("another RFQ number is another request even when short; an unrelated quote settles no unreadable reply; a chase and its monitor entry share one row", () => {
+  const base = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ 77", { partNumbers: ["AB-1000"], rfqNumbers: ["77"] })];
+  const reply = ev("a1", "2026-03-11T17:00:00Z", "ack", "RE: RFQ 78", { partNumbers: ["AB-1000"], rfqNumbers: ["78"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([kase("ACME-77", "2026-03-10T17:00:00Z", { reference: "RFQ 77" })], [...base, reply]), { sourceIds: () => ["m1"] }), "case:ACME-77").lane, "needs-pricing");
+  const ask = ev("m5", "2026-03-10T17:00:00Z", "rfq", "RFQ", { rfqNumbers: ["5001"], note: "asks for a quote" });
+  const locked = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { rfqNumbers: ["5001"], reply: "unread", note: "sent encrypted" });
+  const otherQuote = ev("q5", "2026-03-12T17:00:00Z", "quote-sent", "RE: RFQ", { rfqNumbers: ["5002"], note: "quotes $10.00 each" });
+  assert.equal(item(reconcile(board([], [ask, locked, otherQuote], { found: [ask] })), "mail:m5").lane, "confirm");
+  const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Valve job", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "", monitor: { reference: "RFQ 7001" } };
+  const b = { ...board([], [], { chats: [chat] }), monitor: { withoutPage: [{ customer: "Acme Tooling Inc.", reference: "RFQ 7001", status: "waiting", pricing: true, lastActivityAt: "2026-03-12T17:00:00Z" }], owed: [], openAfterQuote: [] } };
+  const result = reconcile(b);
+  assert.ok(item(result, "chat:c1").lane);
+  assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7001"), undefined);
+});

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AGE_DAYS, boardLanes, renderLanes } from "../../bot/lib/lanes-page.js";
+import { boardLanes, renderLanes } from "../../bot/lib/lanes-page.js";
 import { useOrg } from "../../bot/lib/org.js";
 
 // Made-up companies, people and numbers throughout.
@@ -36,17 +36,16 @@ const tab = (html, key) => html.split(`<div class="pv-tab" data-tab="${key}"`)[1
 test("every request sits in exactly one list, and nothing leaves the page", () => {
   useOrg({ domain: "shop.example" });
   const { groups } = boardLanes(world());
-  assert.deepEqual(where(groups), { PRICE: "needs-pricing", PLAIN: "needs-pricing", BACK: "needs-pricing", WAIT: "waiting", LOCKED: "confirm", CHASE: "needs-follow-up", DONE: "sent", OLD: "older" });
+  assert.deepEqual(where(groups), { PRICE: "needs-pricing", PLAIN: "needs-pricing", BACK: "needs-pricing", WAIT: "waiting", LOCKED: "confirm", CHASE: "needs-follow-up", DONE: "sent", OLD: "needs-pricing" });
   const html = renderLanes(world());
   for (const id of ["PRICE", "PLAIN", "BACK", "WAIT", "LOCKED", "CHASE", "DONE", "OLD"]) assert.equal(html.split(`id="case-${id}"`).length, 2, `${id} is on the page once`);
 });
 
-test("a request older than the age rule is kept under Everything else, not in a list to act on", () => {
+test("age never moves a request: one asked months ago with no quote is still in Needs a price", () => {
   useOrg({ domain: "shop.example" });
   const html = renderLanes(world());
-  assert.ok(tab(html, "more").includes('id="case-OLD"'));
-  assert.ok(!tab(html, "needs-pricing").includes('id="case-OLD"'));
-  assert.match(html, new RegExp(`Older than ${AGE_DAYS} days, no customer word since`));
+  assert.ok(tab(html, "needs-pricing").includes('id="case-OLD"'));
+  assert.ok(!html.includes("Older than"));
 });
 
 test("a row says what our reply without a price did, and only when the mail check said", () => {
@@ -72,7 +71,7 @@ test("the page carries the board's own warnings, its refresh check and the links
   assert.match(html, /document\.getElementById\("board-stale"\)/);
   assert.match(html, /<a href="CLAUDE-DECISIONS-CARDS\.html">Card view<\/a>/);
   assert.match(html, /board code abc1234/);
-  assert.match(renderLanes(world()), /<span class="pill warn">4 waiting on us<\/span>/);
+  assert.match(renderLanes(world()), /<span class="pill warn">5 waiting on us<\/span>/);
 });
 
 test("text from a customer or an email never becomes markup", () => {
@@ -119,8 +118,5 @@ test("a board whose only unpriced request is an old one never says nothing is wa
   const b = world();
   b.cases = b.cases.filter((k) => k.caseId === "OLD");
   b.mailPlacements = b.mailPlacements.filter(({ event }) => event.id.startsWith("OLD"));
-  const html = renderLanes(b);
-  assert.ok(!html.includes(">Nothing waiting<"));
-  assert.match(html, /<span class="pill warn">1 older than 30 days<\/span>/);
-  assert.match(html, /OLDER=1/);
+  assert.match(renderLanes(b), /<span class="pill warn">1 waiting on us<\/span>/);
 });

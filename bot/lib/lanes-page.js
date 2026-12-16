@@ -5,7 +5,7 @@
 //
 // Lists: needs a price, waiting on the customer, needs a follow-up, confirm,
 // sent, and everything else (order and support, protected, withdrawn, set
-// aside, older than AGE_DAYS). Nothing is closed here: a row only ever sits in
+// aside). Age never moves a request (owner's choice). Nothing is closed here: a row only ever sits in
 // a list, and every request the board holds is in exactly one of them.
 import fs from "node:fs";
 import path from "node:path";
@@ -16,9 +16,6 @@ import { reconcile } from "./reconcile.js";
 import { pageParts } from "./page.js";
 import { ownDomain } from "./org.js";
 
-// A request asked this long ago, with no customer word since, leaves the two
-// action lists for its own section. It is kept and counted, never closed.
-export const AGE_DAYS = 30;
 // The Sent list holds this many days; the Sent quotes page keeps every one.
 export const SENT_DAYS = 30;
 
@@ -56,7 +53,7 @@ const tabsOf = () => [
   ["confirm", "Confirm", "A price from us was seen in the request's email thread, or a reply went out that could not be read. If it covered everything, mark it done."],
   ["sent", "Sent", `Quotes sent in the last ${SENT_DAYS} days, newest first. The Sent quotes page keeps every one.`],
 ];
-const moreOf = () => [["order-support", "Order and support, not pricing"], ["protected", "Protected messages"], ["withdrawn", "Withdrawn by the customer"], ["set-aside", "Set aside"], ["older", `Older than ${AGE_DAYS} days, no customer word since`]];
+const moreOf = () => [["order-support", "Order and support, not pricing"], ["protected", "Protected messages"], ["withdrawn", "Withdrawn by the customer"], ["set-aside", "Set aside"]];
 
 // The request's own record, for the mail it was built from and its working.
 const recordOf = (outputsDir, kase) => { try { return JSON.parse(fs.readFileSync(path.join(outputsDir, kase.page.replace(/\.html$/, ".json")), "utf8")); } catch { return null; } };
@@ -65,10 +62,8 @@ const recordOf = (outputsDir, kase) => { try { return JSON.parse(fs.readFileSync
 export function boardLanes(board, { outputsDir = null, now = new Date(board.generatedAt) } = {}) {
   const sourceIds = (kase) => (outputsDir && kase.page ? recordOf(outputsDir, kase)?.rfq?.sourceMessageIds || [] : []);
   const result = reconcile(board, { sourceIds, now });
-  const cutoff = now.getTime() - AGE_DAYS * 86400e3;
-  const isOld = (item) => item.type === "request" && ["needs-pricing", "waiting", "confirm"].includes(item.lane) && item.asked && Date.parse(item.asked) < cutoff && ![item.lastCustomerRequest, item.lastHeard].some((at) => at && Date.parse(at) >= cutoff);
   const groups = {};
-  for (const item of result.items.filter((entry) => entry.lane)) (groups[isOld(item) ? "older" : item.lane] ||= []).push(item);
+  for (const item of result.items.filter((entry) => entry.lane)) (groups[item.lane] ||= []).push(item);
   const sentCut = new Date(now.getTime() - SENT_DAYS * 86400e3).toISOString();
   const sentAll = groups.sent || [];
   // Only a request with a dated quote can leave for the Sent quotes page, which
@@ -81,7 +76,6 @@ export function boardLanes(board, { outputsDir = null, now = new Date(board.gene
   (groups["needs-follow-up"] ||= []).sort((a, b) => by((item) => item.lastCustomerRequest)(a, b) || by((item) => item.key)(a, b));
   (groups.confirm ||= []).sort((a, b) => by((item) => item.asked)(b, a) || by((item) => item.key)(a, b));
   groups.sent.sort((a, b) => by((item) => item.lastPriceSent || item.lastCustomerRequest || item.asked)(b, a) || by((item) => item.key)(a, b));
-  (groups.older ||= []).sort((a, b) => by((item) => item.asked)(a, b) || by((item) => item.key)(a, b));
   return { result, groups, sentTotal: sentAll.length };
 }
 
@@ -249,7 +243,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
   const ledes = Object.fromEntries([...TABS.map(([key, , lede]) => [key, lede]), ["more", "Kept and counted, out of the lists above. Nothing is closed."]]);
   const alerts = boardAlerts(board);
   const owed = count("needs-pricing") + count("needs-follow-up");
-  const pill = alerts.length ? ["alert", "Needs attention"] : owed ? ["warn", `${owed} waiting on us`] : count("older") ? ["warn", `${count("older")} older than ${AGE_DAYS} days`] : ["ok", "Nothing waiting"];
+  const pill = alerts.length ? ["alert", "Needs attention"] : owed ? ["warn", `${owed} waiting on us`] : ["ok", "Nothing waiting"];
 
   return `<!doctype html>
 <html lang="en">
@@ -286,13 +280,13 @@ ${LANES_STYLE}
   ${TABS.map(([key], i) => `<div class="pv-tab" data-tab="${key}"${i ? " hidden" : ""}><section class="group">${table(key)}</section></div>`).join("\n")}
   <div class="pv-tab" data-tab="more" hidden>
     <div class="pv-jump">${MORE.filter(([key]) => count(key)).map(([key, label]) => `<a class="btn ghost" href="#${key}-title">${esc(label)} <small>${count(key)}</small></a>`).join("")}</div>
-    ${MORE.filter(([key]) => count(key) || key === "older").map(([key, label]) => `<section class="group" aria-labelledby="${key}-title"><div class="group-head"><h2 id="${key}-title">${esc(label)}</h2><span class="count">${count(key)}</span></div>${table(key)}</section>`).join("\n")}
+    ${MORE.filter(([key]) => count(key)).map(([key, label]) => `<section class="group" aria-labelledby="${key}-title"><div class="group-head"><h2 id="${key}-title">${esc(label)}</h2><span class="count">${count(key)}</span></div>${table(key)}</section>`).join("\n")}
   </div>
   ${freshFooter(board, badge)}
 </main>
 <script>
 ${staleScript(board)}
-${lanesScript({ ledes, sentTotal, older: count("older") })}
+${lanesScript({ ledes, sentTotal })}
 </script>
 </body>
 </html>`;
@@ -351,15 +345,15 @@ const LANES_STYLE = `
 
 // Tabs, search, unfolding a row, and the viewer's own Done marks. Done and
 // "opened" are kept in this browser only: a convenience, never a record.
-function lanesScript({ ledes, sentTotal, older }) {
-  return `const LEDES=${JSON.stringify(ledes)},OLDER=${Number(older) || 0};
+function lanesScript({ ledes, sentTotal }) {
+  return `const LEDES=${JSON.stringify(ledes)};
 const links=[...document.querySelectorAll(".tabs a")],tabs=[...document.querySelectorAll(".pv-tab")],find=document.getElementById("find"),none=document.getElementById("none"),headline=document.getElementById("headline"),lede=document.getElementById("lede");
 const store=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||"{}");localStorage.setItem(k,JSON.stringify(v))}catch{return {}}};
 const done=store("qpc-board-rows-done"),opened=store("qpc-board-rows-opened");
 let current=tabs[0].dataset.tab;
 const s=(n,one,many)=>n+" "+(n===1?one:many);
 const left=(key)=>{const rows=[...document.querySelectorAll('.pv-tab[data-tab="'+key+'"] .pv-row')].filter(r=>!r.classList.contains("pv-isdone"));return {n:rows.length,late:rows.filter(r=>r.dataset.late==="1").length}};
-const HEAD={"needs-pricing":c=>c.n?s(c.n,"request needs","requests need")+" a price"+(c.late?", "+c.late+" past due":"")+".":(OLDER?"Every request from the last ${AGE_DAYS} days has a price. "+s(OLDER,"older one is","older ones are")+" under Everything else.":"Every request has a price."),
+const HEAD={"needs-pricing":c=>c.n?s(c.n,"request needs","requests need")+" a price"+(c.late?", "+c.late+" past due":"")+".":"Every request has a price.",
  waiting:c=>c.n?s(c.n,"request is","requests are")+" waiting on the customer.":"Nothing is waiting on the customer.",
  "needs-follow-up":c=>c.n?s(c.n,"customer is","customers are")+" waiting on an answer"+(c.late?", "+c.late+" past due":"")+".":"No customer is waiting on an answer.",
  confirm:c=>c.n?s(c.n,"quote","quotes")+" to confirm.":"Nothing left to confirm.",

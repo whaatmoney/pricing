@@ -266,6 +266,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       if (by === "correction") return true;
       if (!(event.to || []).some((address) => writers.has(lower(address)))) return false;
       if (by === "source") return true;
+      // Another RFQ number is another request, whatever part they share.
+      const theirRfqs = (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
+      if (theirRfqs.length && entry.rfqAll.size && !theirRfqs.some((number) => entry.rfqAll.has(number))) return false;
       // Every identifier counts, however short ("X1" is not "X2").
       const parts = (event.partNumbers || []).map(letters).filter(Boolean), numbers = (event.rfqNumbers || []).map(letters).filter(Boolean);
       // A reply that names nothing is its thread's, unless several requests
@@ -343,7 +346,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // something else in the same thread, and moves nothing here.
     const names = (event) => [...(event.partNumbers || []), ...(event.rfqNumbers || [])].map(letters).filter(Boolean);
     const mine = names(row);
-    const digits = (event) => (event.rfqNumbers || []).map(rfqDigits).filter((number) => number.length >= 4);
+    const digits = (event) => (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
     const aboutThis = (event) => {
       // It went to the person who wrote this message.
       if (!(event.to || []).some((address) => lower(address) === lower(row.from))) return false;
@@ -363,7 +366,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
     const waitingOn = lastAsked && !heard(lastAsked) && ms(lastAsked.at) >= now.getTime() - WAIT_DAYS * 86400e3 ? lastAsked : null;
-    const unreadReply = replies.filter((event) => event.reply === "unread" && !sameThread.some((other) => other.kind === "quote-sent" && ms(other.at) > ms(event.at))).at(-1) || null;
+    const unreadReply = replies.filter((event) => event.reply === "unread" && !sameThread.some((other) => other.kind === "quote-sent" && aboutThis(other) && ms(other.at) > ms(event.at))).at(-1) || null;
     if (lane === "needs-pricing" || lane === "needs-follow-up") {
       if (unreadReply) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
       else if (waitingOn) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
@@ -387,7 +390,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
   }
 
   // ---- requests only the mail monitor lists (no page, no mail row) ------------
-  const monitorSeen = new Set((board.mailFound || []).map((row) => row.monitor?.matchedBy !== "customer" && row.monitor?.reference).filter(Boolean));
+  const monitorSeen = new Set([...(board.mailFound || []), ...(board.chasing?.unmatched || [])].map((row) => row.monitor?.matchedBy !== "customer" && row.monitor?.reference).filter(Boolean));
   const monitorLists = [["withoutPage", "needs-pricing", "Waiting for a price, no price page yet"], ["owed", "needs-pricing", "Acknowledged, quote still owed"], ["openAfterQuote", "needs-follow-up", "Quote went out; a price or quantity question is open"]];
   for (const [list, into, why] of monitorLists) for (const row of board.monitor?.[list] || []) {
     const key = `monitor:${row.customer}|${row.reference}`;
