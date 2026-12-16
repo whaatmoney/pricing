@@ -368,3 +368,11 @@ test("a front desk call after the email is the customer's latest word on a reque
   const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Clean and Pack", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "" };
   assert.equal(item(reconcile(board([], [ask], { chats: [chat], found: [ask] })), "mail:m1").lastCustomerRequest, "2026-03-13T18:00:00Z");
 });
+
+test("a request under another RFQ number keeps its own row even when the part is the same and the numbers are short", () => {
+  const other = ev("m2", "2026-03-10T18:00:00Z", "rfq", "RFQ 78", { partNumbers: ["AB-1000"], rfqNumbers: ["78"], note: "asks for a quote" });
+  const sent = kase("ACME-77", "2026-03-10T17:00:00Z", { reference: "RFQ 77", sent: "2026-03-11T17:00:00Z" });
+  assert.equal(item(reconcile(board([sent], [other], { found: [other] })), "mail:m2").lane, "needs-pricing");
+  const same = ev("m3", "2026-03-12T18:00:00Z", "question", "RFQ 77", { partNumbers: ["AB-1000"], rfqNumbers: ["77"], note: "asks about the quote" });
+  assert.equal(item(reconcile(board([sent], [same], { found: [same] })), "mail:m3").mergedInto, "case:ACME-77");
+});

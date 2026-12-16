@@ -107,6 +107,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // for an RFQ number the mail check logged that no "RFQ 1234" pattern holds.
     const named = new Set(String([kase.reference, kase.monitorReference].join(" ")).toUpperCase().split(/[^A-Z0-9-]+/).filter((word) => word.length >= 5 && /\d/.test(word)));
     return { kase, domains: caseDomains(kase), tokens: caseTokens({ lines: linesOf(kase), reference: kase.reference, monitorReference: kase.monitorReference }), rfqs: caseRfqNumbers(kase), named, keys, asked: ms(kase.askedAt), group: groupOf(kase), linked: [], chats: [],
+      // Every RFQ number the request's reference spells out, short ones too ("RFQ 77").
+      rfqAll: new Set([...String([kase.reference, kase.monitorReference].join(" ")).matchAll(/\bRFQ\s*#?\s*-?\s*([A-Z0-9-]*\d[A-Z0-9-]*)/gi)].map((match) => rfqDigits(match[1])).filter(Boolean)),
       // Every part the request holds, short ones too ("X1"), letters and digits only.
       parts: new Set([...linesOf(kase).map((line) => line.partNumber), ...(kase.partNumbers || [])].map(letters).filter(Boolean)) };
   });
@@ -310,9 +312,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // its own row, so the rest is never hidden behind a request already sent.
     // A part number must be one of the request's own; only an RFQ number is
     // compared by its digits ("ZZ-5001" is not "RFQ 5001").
-    const coveredBy = (token, byDigits) => entries.some((entry) => entry.tokens.includes(token) || entry.named.has(token) || (byDigits && rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
     // Every part counts, however short its number.
-    const covered = (row.partNumbers || []).map(letters).filter(Boolean).every((part) => entries.some((entry) => entry.parts.has(part) || entry.named.has(part))) && eventTokens({ rfqNumbers: row.rfqNumbers }).every((token) => coveredBy(token, true));
+    const covered = (row.partNumbers || []).map(letters).filter(Boolean).every((part) => entries.some((entry) => entry.parts.has(part) || entry.named.has(part))) && (row.rfqNumbers || []).map(letters).filter(Boolean).every((number) => entries.some((entry) => entry.tokens.includes(number) || entry.named.has(number) || (rfqDigits(number) && entry.rfqAll.has(rfqDigits(number)))));
     // ... and only a message from the request's own time is in its history.
     const inHistory = entries.some((entry) => entry.asked == null || ms(row.at) >= entry.asked - HOUR);
     // The email a request was built from, and a hand correction, are that
