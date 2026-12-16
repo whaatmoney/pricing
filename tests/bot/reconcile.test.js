@@ -391,3 +391,13 @@ test("another RFQ number is another request even when short; an unrelated quote 
   assert.ok(item(result, "chat:c1").lane);
   assert.equal(item(result, "monitor:Acme Tooling Inc.|RFQ 7001"), undefined);
 });
+
+test("by thread alone, a message from another sender at a shared mail domain keeps its own row", () => {
+  const first = ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ", { from: "pat@mail.example", customerDomain: "mail.example" });
+  const stranger = ev("m2", "2026-03-12T17:00:00Z", "rfq", "RFQ", { from: "lee@mail.example", customerDomain: "mail.example", note: "asks for a quote" });
+  const again = ev("m3", "2026-03-13T17:00:00Z", "followup", "RE: RFQ", { from: "pat@mail.example", customerDomain: "mail.example", note: "asks for an update" });
+  const one = { ...kase("MAIL-1", "2026-03-10T17:00:00Z", { subject: "RFQ" }), customerRecord: { name: "Pat", emailDomains: ["mail.example"] } };
+  const result = reconcile(board([one], [first, stranger, again], { found: [stranger, again] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(result, "mail:m2").lane, "needs-pricing");
+  assert.equal(item(result, "mail:m3").mergedInto, "case:MAIL-1");
+});

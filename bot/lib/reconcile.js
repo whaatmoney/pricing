@@ -103,10 +103,13 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const sources = sourceIds(kase).map((id) => byId.get(id)).filter(Boolean);
     const keys = new Set([...sources.map((event) => threadKey(event.subject)), kase.email?.subject ? threadKey(kase.email.subject) : null].filter(Boolean));
     for (const event of sources) sourceOf.set(event.id, kase.caseId);
+    // Who the request came from, by address: a subject alone does not make a
+    // thread when many senders share one mail domain.
+    const senders = new Set([...sources.map((event) => lower(event.from)), lower(kase.email?.from)].filter(Boolean));
     // Whole identifiers written in the request's own reference ("job G40176"),
     // for an RFQ number the mail check logged that no "RFQ 1234" pattern holds.
     const named = new Set(String([kase.reference, kase.monitorReference].join(" ")).toUpperCase().split(/[^A-Z0-9-]+/).filter((word) => word.length >= 5 && /\d/.test(word)));
-    return { kase, domains: caseDomains(kase), tokens: caseTokens({ lines: linesOf(kase), reference: kase.reference, monitorReference: kase.monitorReference }), rfqs: caseRfqNumbers(kase), named, keys, asked: ms(kase.askedAt), group: groupOf(kase), linked: [], chats: [],
+    return { kase, domains: caseDomains(kase), tokens: caseTokens({ lines: linesOf(kase), reference: kase.reference, monitorReference: kase.monitorReference }), rfqs: caseRfqNumbers(kase), named, keys, asked: ms(kase.askedAt), group: groupOf(kase), linked: [], chats: [], senders,
       // Every RFQ number the request's reference spells out, short ones too ("RFQ 77").
       rfqAll: new Set([...String([kase.reference, kase.monitorReference].join(" ")).matchAll(/\bRFQ\s*#?\s*-?\s*([A-Z0-9-]*\d[A-Z0-9-]*)/gi)].map((match) => rfqDigits(match[1])).filter(Boolean)),
       // Every part the request holds, short ones too ("X1"), letters and digits only.
@@ -318,7 +321,10 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // Every part counts, however short its number.
     const covered = (row.partNumbers || []).map(letters).filter(Boolean).every((part) => entries.some((entry) => entry.parts.has(part) || entry.named.has(part))) && (row.rfqNumbers || []).map(letters).filter(Boolean).every((number) => entries.some((entry) => entry.tokens.includes(number) || entry.named.has(number) || (rfqDigits(number) && entry.rfqAll.has(rfqDigits(number)))));
     // ... and only a message from the request's own time is in its history.
-    const inHistory = entries.some((entry) => entry.asked == null || ms(row.at) >= entry.asked - HOUR);
+    // By thread alone, only a message from someone the request came from, or
+    // one of our own to them, is the request's.
+    const sameSender = by !== "thread" || entries.some((entry) => entry.senders.has(lower(row.from)));
+    const inHistory = sameSender && entries.some((entry) => entry.asked == null || ms(row.at) >= entry.asked - HOUR);
     // The email a request was built from, and a hand correction, are that
     // request's whatever they name.
     // A row with no date cannot be placed in the request's history, so it
