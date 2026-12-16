@@ -255,12 +255,13 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A reply label moves a request only when the reply is surely about it:
     // in its own thread, or naming one of its numbers exactly. A near-miss
     // number ("AB-1000" inside "AB-10000") shows the reply and moves nothing.
-    const surely = ({ event, by }) => {
+    const surely = ({ event, by, shared: sharedThread }) => {
       if (by === "source" || by === "correction") return true;
       const parts = eventTokens({ partNumbers: event.partNumbers }), numbers = eventTokens({ rfqNumbers: event.rfqNumbers });
       // A reply that names nothing is its thread's; one that names something
       // must name this request's, exactly.
-      if (!parts.length && !numbers.length) return by === "thread";
+      // ... unless several requests share that subject: then nothing says which.
+      if (!parts.length && !numbers.length) return by === "thread" && !sharedThread;
       return parts.some((token) => entry.tokens.includes(token) || entry.named.has(token)) || numbers.some((token) => entry.tokens.includes(token) || entry.named.has(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
     };
     const sure = new Set(linked.filter(({ event }) => event.kind === "ack").filter(surely).map(({ event }) => event.id));
@@ -325,7 +326,13 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A reply that names a part or RFQ number this message does not is about
     // something else in the same thread, and moves nothing here.
     const mine = eventTokens(row);
-    const aboutThis = (event) => { const theirs = eventTokens(event); return !theirs.length || !mine.length || theirs.some((token) => mine.includes(token)); };
+    const digits = (event) => (event.rfqNumbers || []).map(rfqDigits).filter((number) => number.length >= 4);
+    const aboutThis = (event) => {
+      const theirs = eventTokens(event);
+      // Two different RFQ numbers are two requests, whatever part they share.
+      if (digits(event).length && digits(row).length && !digits(event).some((number) => digits(row).includes(number))) return false;
+      return !theirs.length || !mine.length || theirs.some((token) => mine.includes(token));
+    };
     const replies = sameThread.filter((event) => event.kind === "ack" && aboutThis(event));
     const lastReply = replies.at(-1) || null;
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));

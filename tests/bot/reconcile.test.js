@@ -317,3 +317,14 @@ test("a reply in the thread that names another part moves nothing; a part is nev
   assert.equal(lane("2026-03-10T20:00:00Z"), "waiting");
   assert.equal(lane("2026-03-17T20:00:00Z"), "needs-pricing", "past 14 days a phone answer could no longer be seen");
 });
+
+test("a reply moves nothing when it cannot be told which request it is about", () => {
+  const two = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ"), ev("m2", "2026-03-11T17:00:00Z", "rfq", "RFQ"), ev("a1", "2026-03-12T17:00:00Z", "ack", "RE: RFQ", { reply: "asked", note: "asks for the drawing" })];
+  const cases = [kase("ACME-1", "2026-03-10T17:00:00Z", { subject: "RFQ" }), kase("ACME-2", "2026-03-11T17:00:00Z", { parts: ["CD-2000"], subject: "RFQ" })];
+  const result = reconcile(board(cases, two), { sourceIds: (k) => (k.caseId === "ACME-1" ? ["m1"] : ["m2"]) });
+  assert.equal(item(result, "case:ACME-1").lane, "needs-pricing");
+  assert.equal(item(result, "case:ACME-2").lane, "needs-pricing");
+  const ask = ev("m5", "2026-03-10T17:00:00Z", "rfq", "RFQ", { partNumbers: ["AB-1000"], rfqNumbers: ["5001"], note: "asks for a quote" });
+  const other = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["AB-1000"], rfqNumbers: ["5002"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([], [ask, other], { found: [ask] })), "mail:m5").lane, "needs-pricing");
+});
