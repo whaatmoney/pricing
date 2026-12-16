@@ -411,3 +411,14 @@ test("a sender tied in by subject alone is not one of the request's people, and 
   const mixed = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["5001"], reply: "asked", note: "asks for the drawing" });
   assert.equal(item(reconcile(board([], [ask, mixed], { found: [ask] })), "mail:m5").lane, "needs-pricing");
 });
+
+test("a follow-up naming one number of an RFQ range is the request's; a sent request takes no date from a thread-only price; a chase keeps its email link", () => {
+  const range = kase("ACME-R", "2026-02-09T17:00:00Z", { reference: "RFQ 5120-5125", sent: "2026-02-10T17:00:00Z" });
+  const events = [ev("m1", "2026-02-09T17:00:00Z", "rfq", "RFQ 5120-5125", { partNumbers: ["AB-1000"] }), ev("m2", "2026-03-02T17:00:00Z", "followup", "Other subject", { partNumbers: ["AB-1000"], rfqNumbers: ["5120"], note: "asks about the quote" })];
+  assert.equal(item(reconcile(board([range], events), { sourceIds: () => ["m1"] }), "case:ACME-R").lane, "needs-follow-up");
+  const undated = { ...kase("ACME-1", "2026-01-01T17:00:00Z", { sent: "2026-01-05T17:00:00Z", subject: "Need quote" }), lastSentAt: null };
+  const stray = [ev("m1", "2026-01-01T17:00:00Z", "rfq", "Need quote"), ev("q1", "2026-01-06T17:00:00Z", "quote-sent", "Re: Need quote", { note: "sends a quote" })];
+  assert.equal(item(reconcile(board([undated], stray), { sourceIds: () => ["m1"] }), "case:ACME-1").lastPriceSent, null);
+  const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Valve job", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "", email: { link } };
+  assert.equal(item(reconcile(board([], [], { chats: [chat] })), "chat:c1").link, link);
+});

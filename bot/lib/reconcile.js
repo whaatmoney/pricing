@@ -138,7 +138,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     }
     if (tokens.length && mine.some((entry) => sharesToken(tokens, entry.tokens))) {
       const numbers = (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
-      const hits = mine.filter((entry) => sharesToken(tokens, entry.tokens) && !(numbers.length && entry.rfqs.length && !numbers.some((number) => entry.rfqs.includes(number))));
+      const hits = mine.filter((entry) => sharesToken(tokens, entry.tokens) && !(numbers.length && entry.rfqs.length && !numbers.some((number) => entry.rfqs.some((own) => own === number || (number.length >= 4 && own.includes(number))))));
       // One email can price several requests, so a quote keeps every request it
       // names. A customer's message goes to one place: the request whose thread
       // it is in, else the ones still open, else the newest.
@@ -296,7 +296,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     else if (waitingOn && lane === "needs-pricing") { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
     items.push({
       key: `case:${kase.caseId}`, type: "request", lane, reason, customer: kase.customer, reference: kase.reference, caseId: kase.caseId, boardState: kase.state, boardGroup: entry.group,
-      asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: lastQuoteAt ? new Date(lastQuoteAt).toISOString() : null,
+      asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: (proven ? knownQuoteAt : lastQuoteAt) ? new Date(proven ? knownQuoteAt : lastQuoteAt).toISOString() : null,
       lastCustomerRequest: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, lastHeard: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, reminders, shared,
       // Things to check that change no lane.
       flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null, looksWithdrawn ? "may be withdrawn" : null].filter(Boolean),
@@ -387,7 +387,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
   for (const row of chatRows) {
     const { thread } = row;
     const key = `chat:${thread.id}`;
-    const base = { key, type: "front desk chase", customer: thread.company, reference: thread.subject, sourceRow: { kind: "chat", id: thread.id }, lastCustomerRequest: thread.lastAt, firstPriceSent: null, lastPriceSent: null, reminders: [{ source: "front desk chat", at: thread.lastAt, note: thread.note || thread.label }], candidates: row.candidates };
+    const base = { key, type: "front desk chase", customer: thread.company, reference: thread.subject, sourceRow: { kind: "chat", id: thread.id }, link: thread.email?.link || null, lastCustomerRequest: thread.lastAt, firstPriceSent: null, lastPriceSent: null, reminders: [{ source: "front desk chat", at: thread.lastAt, note: thread.note || thread.label }], candidates: row.candidates };
     if (row.caseIds.length) { items.push({ ...base, lane: null, mergedInto: `case:${row.caseIds[0]}`, reason: `Reminder on ${row.caseIds[0]}${row.forced ? " (corrected by hand)" : ""}` }); continue; }
     if (usedChat.has(thread.id)) { const mail = (board.mailFound || []).find((item) => `${lower(item.customerDomain)}|${threadKey(item.subject)}` === row.mailThread); items.push({ ...base, lane: null, mergedInto: `mail:${mail.id}`, reason: "Same thread as the customer's own email" }); continue; }
     const after = (row.events || []).filter((event) => event.kind === "quote-sent" && ms(event.at) > ms(thread.lastAt));
