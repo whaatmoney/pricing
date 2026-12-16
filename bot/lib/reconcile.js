@@ -257,14 +257,20 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A reply label moves a request only when the reply is surely about it:
     // in its own thread, or naming one of its numbers exactly. A near-miss
     // number ("AB-1000" inside "AB-10000") shows the reply and moves nothing.
+    // ... and only when it went to someone who wrote on this request: a
+    // shared mail domain or a reused subject is not enough.
+    const writers = new Set(linked.filter(({ event }) => inbound(event)).map(({ event }) => lower(event.from)).filter(Boolean));
     const surely = ({ event, by, shared: sharedThread }) => {
-      if (by === "source" || by === "correction") return true;
-      const parts = eventTokens({ partNumbers: event.partNumbers }), numbers = eventTokens({ rfqNumbers: event.rfqNumbers });
-      // A reply that names nothing is its thread's; one that names something
+      if (by === "correction") return true;
+      if (!(event.to || []).some((address) => writers.has(lower(address)))) return false;
+      if (by === "source") return true;
+      // Every identifier counts, however short ("X1" is not "X2").
+      const parts = (event.partNumbers || []).map(letters).filter(Boolean), numbers = (event.rfqNumbers || []).map(letters).filter(Boolean);
+      // A reply that names nothing is its thread's, unless several requests
+      // share that subject: then nothing says which. One that names something
       // must name this request's, exactly.
-      // ... unless several requests share that subject: then nothing says which.
       if (!parts.length && !numbers.length) return by === "thread" && !sharedThread;
-      return parts.some((token) => entry.tokens.includes(token) || entry.named.has(token)) || numbers.some((token) => entry.tokens.includes(token) || entry.named.has(token) || (rfqDigits(token).length >= 4 && entry.rfqs.includes(rfqDigits(token))));
+      return parts.some((part) => entry.parts.has(part) || entry.named.has(part)) || numbers.some((number) => entry.tokens.includes(number) || entry.named.has(number) || (rfqDigits(number).length >= 4 && entry.rfqs.includes(rfqDigits(number))));
     };
     const sure = new Set(linked.filter(({ event }) => event.kind === "ack").filter(surely).map(({ event }) => event.id));
     const replies = linked.filter(({ event }) => event.kind === "ack").map(({ event }) => event).sort((a, b) => (ms(a.at) - ms(b.at)) || String(a.id).localeCompare(String(b.id)));
@@ -317,7 +323,11 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // something the request does not cover.
     if (entries.length && (by === "correction" || (ms(row.at) != null && covered && inHistory))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
     const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
-    if (chat) { usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label }); }
+    if (chat) {
+      usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label });
+      // The call is the customer's latest word when it came after the email.
+      if (ms(chat.thread.lastAt) != null && (ms(row.at) == null || ms(chat.thread.lastAt) > ms(row.at))) base.lastCustomerRequest = chat.thread.lastAt;
+    }
     const triage = row.kind === "followup" || row.kind === "question" ? null : setAside(`mail|${row.customerDomain}|${String(row.subject).replace(/^(re|fw|fwd):\s*/gi, "")}`, row.at);
     // A price that went out in the same thread after the message.
     let lane, reason;
@@ -330,15 +340,18 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const sameThread = events.filter((event) => lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(row.at) != null && ms(event.at) != null && ms(event.at) > ms(row.at));
     // A reply that names a part or RFQ number this message does not is about
     // something else in the same thread, and moves nothing here.
-    const mine = eventTokens(row);
+    const names = (event) => [...(event.partNumbers || []), ...(event.rfqNumbers || [])].map(letters).filter(Boolean);
+    const mine = names(row);
     const digits = (event) => (event.rfqNumbers || []).map(rfqDigits).filter((number) => number.length >= 4);
     const aboutThis = (event) => {
-      const theirs = eventTokens(event);
+      // It went to the person who wrote this message.
+      if (!(event.to || []).some((address) => lower(address) === lower(row.from))) return false;
       // Two different RFQ numbers are two requests, whatever part they share.
       if (digits(event).length && digits(row).length && !digits(event).some((number) => digits(row).includes(number))) return false;
       // One that names nothing is its thread's; one that names something
-      // must name what this message names.
-      return !theirs.length || theirs.some((token) => mine.includes(token));
+      // must name what this message names, short numbers too.
+      const theirs = names(event);
+      return !theirs.length || theirs.some((name) => mine.includes(name));
     };
     const replies = sameThread.filter((event) => event.kind === "ack" && aboutThis(event));
     // A price that went out in the same thread after the message, and not

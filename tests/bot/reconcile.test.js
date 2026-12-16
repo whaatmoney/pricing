@@ -4,7 +4,7 @@ import { reconcile, isOrderWork, threadKey } from "../../bot/lib/reconcile.js";
 
 // Made-up companies and numbers throughout.
 const link = "https://outlook.office365.com/owa/?ItemID=x";
-const ev = (id, at, kind, subject, extra = {}) => ({ id, itemId: null, at, kind, subject, customerDomain: "acme.example", from: kind === "quote-sent" || kind === "ack" ? "sales@shop.example" : "buyer@acme.example", to: [], partNumbers: [], rfqNumbers: [], note: "", link, ...extra });
+const ev = (id, at, kind, subject, extra = {}) => ({ id, itemId: null, at, kind, subject, customerDomain: "acme.example", from: kind === "quote-sent" || kind === "ack" ? "sales@shop.example" : "buyer@acme.example", to: kind === "quote-sent" || kind === "ack" ? ["buyer@acme.example"] : [], partNumbers: [], rfqNumbers: [], note: "", link, ...extra });
 const kase = (caseId, askedAt, { sent = null, parts = ["AB-1000"], reference = "", subject = null } = {}) => ({
   caseId, customer: "Acme Tooling Inc.", customerRecord: { name: "Acme Tooling Inc.", emailDomains: ["acme.example"] }, reference, monitorReference: null, askedAt,
   open: !sent, tone: sent ? "ok" : "warn", state: sent ? "Quote sent (per mail check)" : "Waiting on you", reopened: false, lastSentAt: sent, dueDate: null,
@@ -351,4 +351,20 @@ test("a short part number still counts, a message from before the request is not
   const undated = ev("m5", null, "rfq", "RFQ", { note: "asks for a quote" });
   const reply = ev("a5", "2026-03-18T17:00:00Z", "ack", "RE: RFQ", { reply: "asked", note: "asks for the drawing" });
   assert.equal(item(reconcile(board([], [undated, reply], { found: [undated] })), "mail:m5").lane, "needs-pricing");
+});
+
+test("a reply label needs the reply to have gone to someone who wrote on the request, and short part numbers are told apart", () => {
+  const base = [ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ", { partNumbers: ["X1"] })];
+  const lane = (reply) => item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { parts: ["X1"], subject: "RFQ" })], [...base, reply]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane;
+  const asked = (extra) => ev("a1", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { reply: "asked", note: "asks for the drawing", ...extra });
+  assert.equal(lane(asked({ partNumbers: ["X1"] })), "waiting");
+  assert.equal(lane(asked({ partNumbers: ["X2"] })), "needs-pricing");
+  assert.equal(lane(asked({ to: ["someone.else@acme.example"] })), "needs-pricing");
+  assert.equal(lane(asked({ to: [] })), "needs-pricing");
+});
+
+test("a front desk call after the email is the customer's latest word on a request with no price page", () => {
+  const ask = ev("m1", "2026-03-10T17:00:00Z", "followup", "Clean and Pack.", { note: "asks for an update" });
+  const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Clean and Pack", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "" };
+  assert.equal(item(reconcile(board([], [ask], { chats: [chat], found: [ask] })), "mail:m1").lastCustomerRequest, "2026-03-13T18:00:00Z");
 });
