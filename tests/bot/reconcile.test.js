@@ -401,3 +401,13 @@ test("by thread alone, a message from another sender at a shared mail domain kee
   assert.equal(item(result, "mail:m2").lane, "needs-pricing");
   assert.equal(item(result, "mail:m3").mergedInto, "case:MAIL-1");
 });
+
+test("a sender tied in by subject alone is not one of the request's people, and a part is not an RFQ number on a request with no page", () => {
+  const first = ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ", { from: "pat@acme.example" });
+  const second = ev("m2", "2026-03-11T17:00:00Z", "question", "RE: RFQ", { from: "lee@acme.example", note: "asks about a job" });
+  const reply = ev("a1", "2026-03-12T17:00:00Z", "ack", "RE: RFQ", { to: ["lee@acme.example"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { subject: "RFQ" })], [first, second, reply]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+  const ask = ev("m5", "2026-03-10T17:00:00Z", "rfq", "RFQ", { partNumbers: ["AB-1000"], rfqNumbers: ["5001"], note: "asks for a quote" });
+  const mixed = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["5001"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([], [ask, mixed], { found: [ask] })), "mail:m5").lane, "needs-pricing");
+});

@@ -264,7 +264,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // number ("AB-1000" inside "AB-10000") shows the reply and moves nothing.
     // ... and only when it went to someone who wrote on this request: a
     // shared mail domain or a reused subject is not enough.
-    const writers = new Set(linked.filter(({ event }) => inbound(event)).map(({ event }) => lower(event.from)).filter(Boolean));
+    // A message tied to the request by its subject alone does not make its
+    // sender one of them.
+    const writers = new Set([...entry.senders, ...linked.filter(({ event, by }) => inbound(event) && by !== "thread").map(({ event }) => lower(event.from))].filter(Boolean));
     const surely = ({ event, by, shared: sharedThread }) => {
       if (by === "correction") return true;
       if (!(event.to || []).some((address) => writers.has(lower(address)))) return false;
@@ -350,8 +352,7 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const sameThread = events.filter((event) => lower(event.customerDomain) === lower(row.customerDomain) && threadKey(event.subject) === threadKey(row.subject) && ms(row.at) != null && ms(event.at) != null && ms(event.at) > ms(row.at));
     // A reply that names a part or RFQ number this message does not is about
     // something else in the same thread, and moves nothing here.
-    const names = (event) => [...(event.partNumbers || []), ...(event.rfqNumbers || [])].map(letters).filter(Boolean);
-    const mine = names(row);
+    const partsOf = (event) => (event.partNumbers || []).map(letters).filter(Boolean);
     const digits = (event) => (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
     const aboutThis = (event) => {
       // It went to the person who wrote this message.
@@ -360,8 +361,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       if (digits(event).length && digits(row).length && !digits(event).some((number) => digits(row).includes(number))) return false;
       // One that names nothing is its thread's; one that names something
       // must name what this message names, short numbers too.
-      const theirs = names(event);
-      return !theirs.length || theirs.some((name) => mine.includes(name));
+      // Parts are compared with parts and RFQ numbers with RFQ numbers.
+      if (!partsOf(event).length && !digits(event).length) return true;
+      return partsOf(event).some((part) => partsOf(row).includes(part)) || digits(event).some((number) => digits(row).includes(number));
     };
     const replies = sameThread.filter((event) => event.kind === "ack" && aboutThis(event));
     // A price that went out in the same thread after the message, and not

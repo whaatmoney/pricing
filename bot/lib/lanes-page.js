@@ -191,7 +191,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
         : reply.last.kind === "working" ? `<span class="chip muted">${esc(person(reply.last.from))} replied ${esc(day(reply.last.at))}: working on it</span>`
         : reply.firstReceipt ? `<span class="chip ${ackDays >= 5 ? "alert" : "warn"}" title="We told the customer the request was received and that sales would follow up">Acknowledged ${ackDays} day${ackDays === 1 ? "" : "s"} ago</span>`
         : `<span class="chip muted">We replied ${esc(day(reply.last.at))}</span>`)
-      : unread ? `<span class="chip warn">Reply could not be read</span>` : "";
+      : reply?.unread ? `<span class="chip warn">Reply could not be read</span>` : "";
 
     const amounts = priceNote ? [...new Set((priceNote.note.match(PRICE) || []).map((m) => m.replace(/[,.\s]+$/, "")))].slice(0, 3) : [];
     const middle = lane === "waiting" ? `<div class="pv-clamp">${esc(short(asked.note, 130))}</div>`
@@ -219,7 +219,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
     const steps = trail(item), prices = priceTable(kase);
     const detail = `<div class="pv-panel">${why && !["confirm", "sent", "waiting"].includes(lane) ? `<p class="hint${lane === "needs-follow-up" ? "" : " quiet"}">${ICON.alert}<span>${esc(why)}</span></p>` : ""}
       ${lane === "waiting" ? `<p class="hint quiet">${ICON.alert}<span>${esc(person(asked.from))} asked the customer on ${esc(day(asked.at))} and no answer has come in: ${esc(asked.note)}</span></p>` : ""}
-      ${unread ? `<p class="hint">${ICON.alert}<span>Our reply went out on ${esc(day(locked.at))} and the mail check could not read it. It may be the quote. ${esc(locked.note)}</span></p>` : lane === "confirm" ? `<p class="hint quiet">${ICON.alert}<span>Seen in this request's email thread, not proven to cover every line. If it did, mark the row done.</span></p>` : ""}
+      ${reply?.unread ? `<p class="hint">${ICON.alert}<span>Our reply went out on ${esc(day(locked.at))} and the mail check could not read it. It may be the quote. ${esc(locked.note)}</span></p>` : lane === "confirm" ? `<p class="hint quiet">${ICON.alert}<span>Seen in this request's email thread, not proven to cover every line. If it did, mark the row done.</span></p>` : ""}
       ${item.looksWithdrawn ? `<p class="hint">${ICON.alert}<span>The customer may have withdrawn this on ${esc(day(item.looksWithdrawn.at))}: ${esc(item.looksWithdrawn.note)} It stays here until someone marks it done.</span></p>` : ""}
       ${parts.length > 2 ? `<p class="parts">${esc(parts.slice(0, 12).join(" · "))}${parts.length > 12 ? ` + ${parts.length - 12} more` : ""}</p>` : ""}
       ${lane === "needs-pricing" || lane === "waiting" || (lane === "needs-follow-up" && !quotes.length) ? proposal(kase) : ""}
