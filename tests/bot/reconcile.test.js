@@ -459,3 +459,18 @@ test("a later ask saved on the request is the customer's word; on a request with
   const reply = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: Quote question", { reply: "asked", note: "asks which revision" });
   assert.equal(item(reconcile(board([], [question, reply], { found: [question] })), "mail:m5").lane, "needs-follow-up");
 });
+
+test("the same part asked for again after a price is decided or sent keeps its own row; an unreadable answer to a question after the quote goes to confirm", () => {
+  const first = ev("m1", "2026-03-01T17:00:00Z", "rfq", "RFQ", { partNumbers: ["AB-1000"] });
+  const again = ev("m2", "2026-03-12T17:00:00Z", "rfq", "New order quantity", { partNumbers: ["AB-1000"], note: "asks for a quote at a new quantity" });
+  const sent = kase("ACME-1", "2026-03-01T17:00:00Z", { sent: "2026-03-02T17:00:00Z" });
+  const after = reconcile(board([sent], [first, again], { found: [again] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(after, "mail:m2").lane, "needs-pricing");
+  const open = reconcile(board([kase("ACME-1", "2026-03-01T17:00:00Z")], [first, again], { found: [again] }), { sourceIds: () => ["m1"] });
+  assert.equal(item(open, "mail:m2").mergedInto, "case:ACME-1");
+  const question = ev("m3", "2026-03-05T17:00:00Z", "question", "RE: RFQ", { partNumbers: ["AB-1000"], note: "asks whether the quote covers every step" });
+  const locked = ev("a3", "2026-03-06T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["AB-1000"], reply: "unread", note: "sent encrypted" });
+  assert.equal(item(reconcile(board([sent], [first, question, locked]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "confirm");
+  const more = ev("m4", "2026-03-08T17:00:00Z", "followup", "RE: RFQ", { partNumbers: ["AB-1000"], note: "asks again" });
+  assert.equal(item(reconcile(board([sent], [first, question, locked, more]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-follow-up");
+});

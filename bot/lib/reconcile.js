@@ -300,13 +300,17 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const waitingOn = lastAsked && !wroteAfter(lastAsked) && ms(lastAsked.at) >= now.getTime() - WAIT_DAYS * 86400e3 ? lastAsked : null;
     const unreadReply = replies.filter((event) => event.reply === "unread" && sure.has(event.id) && !(knownQuoteAt && knownQuoteAt > ms(event.at))).at(-1) || null;
     if (unreadReply && (lane === "needs-pricing" || lane === "sent")) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
+    // The customer wrote after the quote and our answer could not be read:
+    // confirm it, unless the customer has written again since.
+    else if (unreadReply && lane === "needs-follow-up" && !wroteAfter(unreadReply)) { lane = "confirm"; reason = `The customer wrote again after the quote (${lastWords}); our reply could not be read. Confirm it answered them.`; }
     else if (waitingOn && lane === "needs-pricing") { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
     items.push({
       key: `case:${kase.caseId}`, type: "request", lane, reason, customer: kase.customer, reference: kase.reference, caseId: kase.caseId, boardState: kase.state, boardGroup: entry.group,
       asked: kase.askedAt || null, due: kase.dueDate || null, firstPriceSent: firstQuoteAt ? new Date(firstQuoteAt).toISOString() : null, lastPriceSent: (proven ? knownQuoteAt : lastQuoteAt) ? new Date(proven ? knownQuoteAt : lastQuoteAt).toISOString() : null,
       lastCustomerRequest: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, lastHeard: lastCustomerAt ? new Date(lastCustomerAt).toISOString() : null, reminders, shared,
       // Things to check that change no lane.
-      flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null, looksWithdrawn ? "may be withdrawn" : null].filter(Boolean),
+      flags: [linesOf(kase).some((line) => line.quantity == null || line.quantity === "") ? "a line has no quantity" : null, shared > 1 ? `${shared} requests share this email subject` : null, looksWithdrawn ? "may be withdrawn" : null,
+        linesOf(kase).some((line) => line.decided?.choice === "correction") ? "correction requested" : null].filter(Boolean),
       looksWithdrawn: looksWithdrawn ? { at: looksWithdrawn.at, note: looksWithdrawn.note || "", id: looksWithdrawn.id } : null,
       quoteMessageIds: quotes.map(({ event }) => event.id),
       reply: lastReply ? { last: brief(lastReply), firstReceipt: brief(firstReceipt), answered: lastAsked && wroteAfter(lastAsked) ? brief(lastAsked) : null, waitingOn: brief(waitingOn), unreadReply: brief(unreadReply), unread: Boolean(unreadReply) } : null,
@@ -341,7 +345,12 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // keeps its own row.
     // Even the email a request was built from keeps its own row when it names
     // something the request does not cover.
-    if (entries.length && (by === "correction" || (ms(row.at) != null && covered && inHistory))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
+    // A new request matched by its part or number alone is folded in only
+    // while that request is still to be priced. Once a price is decided or
+    // sent, the same part asked for again is a new request and keeps its row.
+    const target = entries.length ? items.find((item) => item.key === `case:${entries[0].kase.caseId}`) : null;
+    const newAsk = row.kind === "rfq" && by === "number" && !["needs-pricing", "waiting"].includes(target?.lane);
+    if (entries.length && (by === "correction" || (ms(row.at) != null && covered && inHistory && !newAsk))) { items.push({ ...base, lane: null, mergedInto: `case:${entries[0].kase.caseId}`, reason: `Same ${by === "number" ? "part or RFQ number" : by === "source" ? "email the request was built from" : by === "correction" ? "request (corrected by hand)" : "email thread"} as ${entries[0].kase.caseId}` }); continue; }
     const chat = chatByMailThread.get(`${lower(row.customerDomain)}|${threadKey(row.subject)}`);
     if (chat) {
       usedChat.add(chat.thread.id); base.reminders.push({ source: "front desk chat", at: chat.thread.lastAt, note: chat.thread.note || chat.thread.label });

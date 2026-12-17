@@ -139,3 +139,12 @@ test("a decided line under the lot minimum shows the lot charge as its total", (
   assert.match(row, /\$100\.00<span class="note">lot minimum<\/span>/);
   assert.ok(!row.includes("$50.00"));
 });
+
+test("a line sent back for correction says so on the row, with who asked and why", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases.find((k) => k.caseId === "PRICE").lines[0].decided = { choice: "correction", decidedBy: "Pat", decidedAt: "2026-03-11T17:00:00Z", note: "wrong finish <b>" };
+  const row = renderLanes(b).split('id="case-PRICE"')[1].split('<tr class="pv-row')[0];
+  assert.match(row, /<span class="chip warn">Correction requested<\/span>/);
+  assert.match(row, /Correction requested on [^<]* by Pat[^<]*: wrong finish &lt;b&gt; Rebuild before pricing\./);
+});
