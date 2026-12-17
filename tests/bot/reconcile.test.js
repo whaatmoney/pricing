@@ -433,3 +433,21 @@ test("on a request with no price page: a reply naming another part under the sam
   assert.equal(item(reconcile(board([], [first, quote], { chats: [chat("2026-03-13T18:00:00Z")], found: [first] })), "mail:m1").lane, "needs-follow-up");
   assert.equal(item(reconcile(board([], [first, quote], { chats: [chat("2026-03-10T18:00:00Z")], found: [first] })), "mail:m1").lane, "confirm");
 });
+
+test("on a request with a price page: a reply or quote naming only another part under its RFQ number is not its own, and a call on the request is on no mail row", () => {
+  const ask = ev("m1", "2026-03-10T17:00:00Z", "rfq", "RFQ 5001", { partNumbers: ["X1"], rfqNumbers: ["5001"] });
+  const other = ev("a1", "2026-03-11T17:00:00Z", "ack", "RE: RFQ 5001", { partNumbers: ["X2"], rfqNumbers: ["5001"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([kase("ACME-1", "2026-03-10T17:00:00Z", { parts: ["X1"], reference: "RFQ 5001" })], [ask, other]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-pricing");
+  const range = kase("ACME-R", "2026-03-01T17:00:00Z", { reference: "RFQ 5120-5125", sent: "2026-03-02T17:00:00Z" });
+  const events = [ev("r1", "2026-03-01T17:00:00Z", "rfq", "RFQ 5120-5125", { partNumbers: ["AB-1000"] }),
+    ev("r2", "2026-03-05T17:00:00Z", "question", "Question", { partNumbers: ["AB-1000"], rfqNumbers: ["5120"], note: "asks whether the quote covers every step" }),
+    ev("r3", "2026-03-06T17:00:00Z", "quote-sent", "Quote", { partNumbers: ["CD-2000"], rfqNumbers: ["5120"], note: "quotes $10.00 each" })];
+  assert.equal(item(reconcile(board([range], events), { sourceIds: () => ["r1"] }), "case:ACME-R").lane, "needs-follow-up");
+  const first = ev("c1", "2026-03-10T17:00:00Z", "rfq", "Valve job", { partNumbers: ["AB-1000"] });
+  const extra = ev("c2", "2026-03-12T17:00:00Z", "rfq", "RE: Valve job", { partNumbers: ["AB-1000", "ZZ-9000"], note: "adds a part" });
+  const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Valve job", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "" };
+  const result = reconcile(board([kase("ACME-V", "2026-03-10T17:00:00Z", { subject: "Valve job" })], [first, extra], { chats: [chat], found: [extra] }), { sourceIds: () => ["c1"] });
+  assert.equal(item(result, "chat:c1").mergedInto, "case:ACME-V");
+  assert.equal(item(result, "mail:c2").lane, "needs-pricing");
+  assert.deepEqual(item(result, "mail:c2").reminders.filter((r) => r.source === "front desk chat"), []);
+});

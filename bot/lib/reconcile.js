@@ -232,7 +232,10 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // known quote.
     // The board's progress date can be the monitor's last look rather than
     // the day the quote went out, so it is not used to clear anything.
-    const knownQuoteAt = [ms(kase.lastSentAt), ...quotes.filter(({ by }) => by !== "thread").map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
+    // A quote that names only other parts is another request's, even under
+    // one of this request's RFQ numbers.
+    const namesOurs = ({ event, by }) => { if (by === "correction" || by === "source") return true; const named = (event.partNumbers || []).map(letters).filter(Boolean); return !named.length || !entry.parts.size || named.some((part) => entry.parts.has(part) || entry.named.has(part)); };
+    const knownQuoteAt = [ms(kase.lastSentAt), ...quotes.filter((quote) => quote.by !== "thread" && namesOurs(quote)).map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
     const answeredAt = proven ? (knownQuoteAt || entry.asked || lastQuoteAt) : lastQuoteAt;
     const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;
     const lastWords = lastInbound && ms(lastInbound.event.at) === lastCustomerAt ? lastInbound.event.note : (reminders.at(-1)?.note || "");
@@ -280,6 +283,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       // share that subject: then nothing says which. One that names something
       // must name this request's, exactly.
       if (!parts.length && !numbers.length) return by === "thread" && !sharedThread;
+      // Naming only other parts makes it about those, even under one RFQ number.
+      if (parts.length && entry.parts.size && !parts.some((part) => entry.parts.has(part) || entry.named.has(part))) return false;
       return parts.some((part) => entry.parts.has(part) || entry.named.has(part)) || numbers.some((number) => entry.tokens.includes(number) || entry.named.has(number) || (rfqDigits(number).length >= 4 && entry.rfqs.includes(rfqDigits(number))));
     };
     const sure = new Set(linked.filter(({ event }) => event.kind === "ack").filter(surely).map(({ event }) => event.id));
@@ -309,7 +314,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
 
   // ---- what is left with no request: mail rows and chat chases ---------------
   const setAside = (key, lastAt) => { const entry = (board.triage || {})[key]; return entry && (!lastAt || String(lastAt) <= String(entry.at)) ? entry : null; };
-  const chatByMailThread = new Map(chatRows.filter((row) => row.mailThread).map((row) => [row.mailThread, row]));
+  // A call already on a request is that request's reminder, and no mail row's.
+  const chatByMailThread = new Map(chatRows.filter((row) => row.mailThread && !row.caseIds.length).map((row) => [row.mailThread, row]));
   const usedChat = new Set();
   for (const row of [...(board.mailFound || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
     const key = `mail:${row.id}`;
