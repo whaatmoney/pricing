@@ -363,15 +363,19 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
       // must name what this message names, short numbers too.
       // Parts are compared with parts and RFQ numbers with RFQ numbers.
       if (!partsOf(event).length && !digits(event).length) return true;
+      // Naming only other parts makes it about those, even under one RFQ number.
+      if (partsOf(event).length && partsOf(row).length && !partsOf(event).some((part) => partsOf(row).includes(part))) return false;
       return partsOf(event).some((part) => partsOf(row).includes(part)) || digits(event).some((number) => digits(row).includes(number));
     };
     const replies = sameThread.filter((event) => event.kind === "ack" && aboutThis(event));
     // A price that went out in the same thread after the message, and not
     // under another part or RFQ number.
-    const answer = sameThread.find((event) => event.kind === "quote-sent" && aboutThis(event)) || null;
-    if (answer && lane !== "protected" && lane !== "set-aside") { lane = "confirm"; reason = `A QPC price went out in this thread after it (${answer.note}). Confirm it answers this.`; base.firstPriceSent = answer.at; }
-    const lastReply = replies.at(-1) || null;
     const heard = (event) => sameThread.some((other) => inbound(other) && ms(other.at) > ms(event.at)) || Boolean(chat && ms(chat.thread.lastAt) > ms(event.at));
+    const answer = sameThread.find((event) => event.kind === "quote-sent" && aboutThis(event)) || null;
+    if (answer && lane !== "protected" && lane !== "set-aside") { lane = "confirm"; reason = `A QPC price went out in this thread after it (${answer.note}). Confirm it answers this.`; base.firstPriceSent = answer.at;
+      // The customer came back after that price: they are owed an answer.
+      if (heard(answer)) { lane = "needs-follow-up"; reason = `A price went out ${answer.at.slice(0, 10)}; the customer came back after it. Check receipt and scope before resending.`; } }
+    const lastReply = replies.at(-1) || null;
     const lastAsked = replies.filter((event) => event.reply === "asked").at(-1) || null;
     const waitingOn = lastAsked && !heard(lastAsked) && ms(lastAsked.at) >= now.getTime() - WAIT_DAYS * 86400e3 ? lastAsked : null;
     const unreadReply = replies.filter((event) => event.reply === "unread" && !sameThread.some((other) => other.kind === "quote-sent" && aboutThis(other) && ms(other.at) > ms(event.at))).at(-1) || null;

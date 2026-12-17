@@ -120,3 +120,13 @@ test("a board whose only unpriced request is an old one never says nothing is wa
   b.mailPlacements = b.mailPlacements.filter(({ event }) => event.id.startsWith("OLD"));
   assert.match(renderLanes(b), /<span class="pill warn">1 waiting on us<\/span>/);
 });
+
+test("a request the mail check linked no email to still gets its Open RFQ email button from the board's own link", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.mailPlacements = b.mailPlacements.filter(({ event }) => !event.id.startsWith("PRICE"));
+  b.cases.find((k) => k.caseId === "PRICE").rfqLink = "https://mail.example/open/price-rfq";
+  const html = renderLanes(b);
+  const row = html.split('id="case-PRICE"')[1].split('<tr class="pv-row')[0];
+  assert.match(row, /href="https:\/\/mail\.example\/open\/price-rfq"[^>]*>Open RFQ email/);
+});

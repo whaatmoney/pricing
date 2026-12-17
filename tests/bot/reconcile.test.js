@@ -422,3 +422,14 @@ test("a follow-up naming one number of an RFQ range is the request's; a sent req
   const chat = { id: "c1", company: "Acme", contact: "Pat", subject: "Valve job", firstAt: "2026-03-13T18:00:00Z", lastAt: "2026-03-13T18:00:00Z", label: "Follow-up", note: "", email: { link } };
   assert.equal(item(reconcile(board([], [], { chats: [chat] })), "chat:c1").link, link);
 });
+
+test("on a request with no price page: a reply naming another part under the same RFQ moves nothing, and a front desk call after the price is owed an answer", () => {
+  const ask = ev("m5", "2026-03-10T17:00:00Z", "rfq", "RFQ", { partNumbers: ["X1"], rfqNumbers: ["5001"], note: "asks for a quote" });
+  const other = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: RFQ", { partNumbers: ["X2"], rfqNumbers: ["5001"], reply: "asked", note: "asks for the drawing" });
+  assert.equal(item(reconcile(board([], [ask, other], { found: [ask] })), "mail:m5").lane, "needs-pricing");
+  const first = ev("m1", "2026-03-10T17:00:00Z", "rfq", "Clean and Pack.", { note: "asks for a quote" });
+  const quote = ev("q1", "2026-03-11T17:00:00Z", "quote-sent", "RE: Clean and Pack", { note: "quotes $10.00 each" });
+  const chat = (at) => ({ id: "c1", company: "Acme", contact: "Pat", subject: "Clean and Pack", firstAt: at, lastAt: at, label: "Follow-up", note: "" });
+  assert.equal(item(reconcile(board([], [first, quote], { chats: [chat("2026-03-13T18:00:00Z")], found: [first] })), "mail:m1").lane, "needs-follow-up");
+  assert.equal(item(reconcile(board([], [first, quote], { chats: [chat("2026-03-10T18:00:00Z")], found: [first] })), "mail:m1").lane, "confirm");
+});

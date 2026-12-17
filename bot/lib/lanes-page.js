@@ -171,6 +171,9 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
     const linked = (item.evidence || []).map((entry) => events.get(entry.id)).filter(Boolean).sort(by((e) => e.at));
     const first = linked[0] || events.get(item.sourceRow?.id);
     const lastCustomer = linked.filter((e) => String(e.from || "").toLowerCase().split("@")[1] !== own).at(-1) || first;
+    // Buttons that say "the customer's email" open one the customer wrote.
+    const theirs = [...linked, events.get(item.sourceRow?.id)].filter((e) => e && String(e.from || "").toLowerCase().split("@")[1] !== own).sort(by((e) => e.at));
+    const firstIn = theirs[0], lastIn = theirs.at(-1);
     const title = subject(first?.subject) || item.reference || "";
     const quotes = quotesOf(item), lastQuote = quotes.at(-1);
     const parts = kase?.partNumbers || [];
@@ -212,7 +215,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
 
     // The unfolded detail: reason, the quote in one line, prices, history, actions.
     const quoteLines = quotes.slice(-3).reverse().map((q) => `<p class="pv-q"><span class="strong">${esc(stamp(q.at))}</span> · ${esc(person(q.from))} to ${esc((q.to || []).map(person).join(", ") || "recipient not recorded")} · ${q.link ? `<a href="${esc(q.link)}" target="_blank" rel="noopener">${esc(subject(q.subject) || "(no subject)")}</a>` : esc(subject(q.subject))}${q.note ? `<span class="why-not">${bold(q.note)}</span>` : ""}</p>`).join("");
-    const button = (kind, primary) => { const def = { rfq: [first?.link || item.link, "Open RFQ email"], reply: [lastCustomer?.link || item.link, "Open the customer's last email"], quote: [lastQuote?.link, "Open quote email"] }[kind]; return def?.[0] ? `<a class="btn ${primary ? "primary" : "ghost"}" href="${esc(def[0])}" target="_blank" rel="noopener">${def[1]} ${ICON.external}</a>` : ""; };
+    const button = (kind, primary) => { const def = { rfq: [kase?.rfqLink || firstIn?.link || item.link, "Open RFQ email"], reply: [lastIn?.link || item.link, "Open the customer's last email"], quote: [lastQuote?.link, "Open quote email"] }[kind]; return def?.[0] ? `<a class="btn ${primary ? "primary" : "ghost"}" href="${esc(def[0])}" target="_blank" rel="noopener">${def[1]} ${ICON.external}</a>` : ""; };
     const main = MAIN[lane] || "rfq";
     const seen = new Set();
     const buttons = [button(main, true), ...["rfq", "reply", "quote"].filter((kind) => kind !== main).map((kind) => button(kind, false))].filter((html) => { const href = html.match(/href="([^"]+)"/)?.[1]; if (!html || seen.has(href)) return false; seen.add(href); return true; }).join("");
