@@ -451,3 +451,11 @@ test("on a request with a price page: a reply or quote naming only another part 
   assert.equal(item(result, "mail:c2").lane, "needs-pricing");
   assert.deepEqual(item(result, "mail:c2").reminders.filter((r) => r.source === "front desk chat"), []);
 });
+
+test("a later ask saved on the request is the customer's word; on a request with no price page only one still to be priced waits on the customer", () => {
+  const sent = { ...kase("ACME-1", "2026-03-01T17:00:00Z", { sent: "2026-03-02T17:00:00Z" }), chasedAt: "2026-03-15T17:00:00Z" };
+  assert.equal(item(reconcile(board([sent], [ev("m1", "2026-03-01T17:00:00Z", "rfq", "RFQ")]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-follow-up");
+  const question = ev("m5", "2026-03-10T17:00:00Z", "question", "Quote question", { note: "asks whether the quote covers every step" });
+  const reply = ev("a5", "2026-03-11T17:00:00Z", "ack", "RE: Quote question", { reply: "asked", note: "asks which revision" });
+  assert.equal(item(reconcile(board([], [question, reply], { found: [question] })), "mail:m5").lane, "needs-follow-up");
+});

@@ -214,7 +214,9 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const lastQuoteAt = [ms(kase.lastSentAt), stepSentAt, ...quotes.map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
     // Any word from the customer counts, whatever kind the mail check gave it:
     // an email, or a call the front desk logged.
-    const heardAt = [...linked.filter(({ event }) => inbound(event)).map(({ event }) => ms(event.at)), chatAt, kase.followup ? ms(kase.followup.lastAt) : null, kase.mailChase ? ms(kase.mailChase.at) : null].filter(Boolean);
+    const heardAt = [...linked.filter(({ event }) => inbound(event)).map(({ event }) => ms(event.at)), chatAt, kase.followup ? ms(kase.followup.lastAt) : null, kase.mailChase ? ms(kase.mailChase.at) : null,
+      // A later ask saved on the request itself is the customer's word too.
+      kase.chasedAt && kase.chasedAt !== kase.askedAt ? ms(kase.chasedAt) : null].filter(Boolean);
     const lastInbound = linked.filter(({ event }) => inbound(event)).sort((a, b) => ms(b.event.at) - ms(a.event.at))[0] || null;
     const lastCustomerAt = heardAt.length ? Math.max(...heardAt) : null;
     const lastDrop = [...drops].sort((a, b) => ms(b.event.at) - ms(a.event.at))[0] || null;
@@ -387,7 +389,8 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const unreadReply = replies.filter((event) => event.reply === "unread" && !sameThread.some((other) => other.kind === "quote-sent" && aboutThis(other) && ms(other.at) > ms(event.at))).at(-1) || null;
     if (lane === "needs-pricing" || lane === "needs-follow-up") {
       if (unreadReply) { lane = "confirm"; reason = `Our reply could not be read and may be the quote: ${unreadReply.note || "no note"}`; }
-      else if (waitingOn) { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
+      // Only a request still to be priced waits on the customer.
+      else if (waitingOn && lane === "needs-pricing") { lane = "waiting"; reason = `Asked the customer and no answer has come in: ${waitingOn.note || "no note"}`; }
     }
     // Order work is a label too, never a move.
     const flags = [lane !== "protected" && lane !== "set-aside" && isOrderWork(row) ? "may be order work" : null].filter(Boolean);

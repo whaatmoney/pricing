@@ -105,8 +105,10 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
   const priceTable = (kase) => {
     const lines = decidedLines(kase);
     if (!lines.length) return "";
-    const rows = lines.slice(0, 6).map((line, index) => { const d = line.decided, qty = d.quantity ?? line.quantity; const total = d.extended ?? (typeof qty === "number" && typeof d.unitPrice === "number" ? Math.round(d.unitPrice * qty * 100) / 100 : null);
-      return `<tr><td class="pn">${index > 0 && lines[index - 1].partNumber === line.partNumber ? "" : esc(line.partNumber)}</td><td class="num">${esc(qty ?? "")}</td><td class="num strong">${usd(d.unitPrice)}</td><td class="num">${usd(total)}</td><td class="from"><span class="chip ok">${ICON.check}${esc(d.decidedBy || "decided")} ${esc(day(d.decidedAt))}</span></td></tr>`; }).join("");
+    const rows = lines.slice(0, 6).map((line, index) => { const d = line.decided, qty = d.quantity ?? line.quantity; // A line under the lot minimum is charged the minimum, not the multiplication.
+      const lot = d.lotCharge ?? (line.lotCharge != null && d.unitPrice === line.suggested ? line.lotCharge : null);
+      const total = lot ?? d.extended ?? (typeof qty === "number" && typeof d.unitPrice === "number" ? Math.round(d.unitPrice * qty * 100) / 100 : null);
+      return `<tr><td class="pn">${index > 0 && lines[index - 1].partNumber === line.partNumber ? "" : esc(line.partNumber)}</td><td class="num">${esc(qty ?? "")}</td><td class="num strong">${usd(d.unitPrice)}</td><td class="num">${usd(total)}${lot != null ? '<span class="note">lot minimum</span>' : ""}</td><td class="from"><span class="chip ok">${ICON.check}${esc(d.decidedBy || "decided")} ${esc(day(d.decidedAt))}</span></td></tr>`; }).join("");
     const more = lines.length > 6 ? `<tr class="more"><td colspan="5">+ ${lines.length - 6} more line${lines.length - 6 === 1 ? "" : "s"} on the price page</td></tr>` : "";
     return `<div class="scroll"><table class="lines"><colgroup><col class="c-part"><col class="c-qty"><col class="c-unit"><col class="c-total"><col class="c-from"></colgroup><thead><tr><th>Part</th><th class="num">Qty</th><th class="num">Unit</th><th class="num">Total</th><th>Price from</th></tr></thead><tbody>${rows}${more}</tbody></table></div>`;
   };

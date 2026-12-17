@@ -130,3 +130,12 @@ test("a request the mail check linked no email to still gets its Open RFQ email 
   const row = html.split('id="case-PRICE"')[1].split('<tr class="pv-row')[0];
   assert.match(row, /href="https:\/\/mail\.example\/open\/price-rfq"[^>]*>Open RFQ email/);
 });
+
+test("a decided line under the lot minimum shows the lot charge as its total", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases.find((k) => k.caseId === "DONE").lines[0].decided = { choice: "approve", unitPrice: 10, quantity: 5, extended: 50, lotCharge: 100, decidedBy: "Pat", decidedAt: "2026-03-03T17:00:00Z" };
+  const row = renderLanes(b).split('id="case-DONE"')[1].split('<tr class="pv-row')[0];
+  assert.match(row, /\$100\.00<span class="note">lot minimum<\/span>/);
+  assert.ok(!row.includes("$50.00"));
+});
