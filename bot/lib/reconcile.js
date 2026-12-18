@@ -237,12 +237,20 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // A quote that names only other parts is another request's, even under
     // one of this request's RFQ numbers.
     const namesOurs = ({ event, by }) => { if (by === "correction" || by === "source") return true; const named = (event.partNumbers || []).map(letters).filter(Boolean); 
-      if (named.length && entry.parts.size) return named.some((part) => entry.parts.has(part) || entry.named.has(part));
+      // Mail writes one part several ways (a revision letter, a dash number),
+      // so a part that contains the request's, or is contained in it, is the same.
+      const same = (part) => entry.parts.has(part) || entry.named.has(part) || [...entry.parts].some((own) => own.length >= 4 && part.length >= 4 && (own.includes(part) || part.includes(own)));
+      if (named.length && entry.parts.size) return named.some(same);
       // With no part named, a number that only falls inside a range of RFQ
       // numbers does not say which of them the quote answers.
       const theirs = (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
       return !theirs.length || !entry.rfqAll.size || theirs.some((number) => entry.rfqAll.has(number)); };
-    const knownQuoteAt = [ms(kase.lastSentAt), ...quotes.filter((quote) => quote.by !== "thread" && namesOurs(quote)).map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
+    // The board's last-sent date is the newest quote it tied to the request,
+    // by RFQ number too. When that is a quote for other parts only, it dates
+    // nothing here.
+    const othersAt = new Set(quotes.filter((quote) => quote.by !== "thread" && !namesOurs(quote)).map(({ event }) => ms(event.at)));
+    const boardKnownAt = othersAt.has(ms(kase.lastSentAt)) ? null : ms(kase.lastSentAt);
+    const knownQuoteAt = [boardKnownAt, ...quotes.filter((quote) => quote.by !== "thread" && namesOurs(quote)).map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
     const answeredAt = proven ? (knownQuoteAt || entry.asked || lastQuoteAt) : lastQuoteAt;
     const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;
     const lastWords = lastInbound && ms(lastInbound.event.at) === lastCustomerAt ? lastInbound.event.note : (reminders.at(-1)?.note || "");

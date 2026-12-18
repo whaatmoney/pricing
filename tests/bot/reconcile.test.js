@@ -485,3 +485,13 @@ test("on a request under a range of RFQ numbers, a quote naming one number and n
   const plain = [ev("s1", "2026-03-01T17:00:00Z", "rfq", "RFQ 5120", { partNumbers: ["AB-1000"] }), ev("s2", "2026-03-03T17:00:00Z", "question", "Question", { partNumbers: ["AB-1000"], rfqNumbers: ["5120"], note: "asks about the quote" }), ev("s3", "2026-03-04T17:00:00Z", "quote-sent", "Quote", { partNumbers: [], rfqNumbers: ["5120"], note: "quotes $10.00 each" })];
   assert.equal(item(reconcile(board([single], plain), { sourceIds: () => ["s1"] }), "case:ACME-S").lane, "sent");
 });
+
+test("the board's last-sent date does not answer a question when it is a quote for another part under the same RFQ number", () => {
+  const sent = { ...kase("ACME-1", "2026-03-01T17:00:00Z", { parts: ["AA-1000"], reference: "RFQ 5001", sent: "2026-03-02T17:00:00Z" }), lastSentAt: "2026-03-06T17:00:00.000Z" };
+  const events = [ev("m1", "2026-03-01T17:00:00Z", "rfq", "RFQ 5001", { partNumbers: ["AA-1000"], rfqNumbers: ["5001"] }),
+    ev("m2", "2026-03-05T17:00:00Z", "question", "RE: RFQ 5001", { partNumbers: ["AA-1000"], rfqNumbers: ["5001"], note: "asks whether the quote covers every step" }),
+    ev("q2", "2026-03-06T17:00:00Z", "quote-sent", "RFQ 5001", { partNumbers: ["BB-2000"], rfqNumbers: ["5001"], note: "quotes $10.00 each" })];
+  assert.equal(item(reconcile(board([sent], events), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-follow-up");
+  const own = events.map((event) => (event.id === "q2" ? { ...event, partNumbers: ["AA-1000"] } : event));
+  assert.equal(item(reconcile(board([sent], own), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "sent");
+});
