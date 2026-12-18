@@ -236,7 +236,12 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     // the day the quote went out, so it is not used to clear anything.
     // A quote that names only other parts is another request's, even under
     // one of this request's RFQ numbers.
-    const namesOurs = ({ event, by }) => { if (by === "correction" || by === "source") return true; const named = (event.partNumbers || []).map(letters).filter(Boolean); return !named.length || !entry.parts.size || named.some((part) => entry.parts.has(part) || entry.named.has(part)); };
+    const namesOurs = ({ event, by }) => { if (by === "correction" || by === "source") return true; const named = (event.partNumbers || []).map(letters).filter(Boolean); 
+      if (named.length && entry.parts.size) return named.some((part) => entry.parts.has(part) || entry.named.has(part));
+      // With no part named, a number that only falls inside a range of RFQ
+      // numbers does not say which of them the quote answers.
+      const theirs = (event.rfqNumbers || []).map(rfqDigits).filter(Boolean);
+      return !theirs.length || !entry.rfqAll.size || theirs.some((number) => entry.rfqAll.has(number)); };
     const knownQuoteAt = [ms(kase.lastSentAt), ...quotes.filter((quote) => quote.by !== "thread" && namesOurs(quote)).map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
     const answeredAt = proven ? (knownQuoteAt || entry.asked || lastQuoteAt) : lastQuoteAt;
     const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;

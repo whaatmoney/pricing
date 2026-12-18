@@ -474,3 +474,14 @@ test("the same part asked for again after a price is decided or sent keeps its o
   const more = ev("m4", "2026-03-08T17:00:00Z", "followup", "RE: RFQ", { partNumbers: ["AB-1000"], note: "asks again" });
   assert.equal(item(reconcile(board([sent], [first, question, locked, more]), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "needs-follow-up");
 });
+
+test("on a request under a range of RFQ numbers, a quote naming one number and no part does not answer a question about another", () => {
+  const range = kase("ACME-R", "2026-03-01T17:00:00Z", { reference: "RFQ 5120-5125", sent: "2026-03-02T17:00:00Z" });
+  const events = [ev("r1", "2026-03-01T17:00:00Z", "rfq", "RFQ 5120-5125", { partNumbers: ["AB-1000"] }),
+    ev("r2", "2026-03-03T17:00:00Z", "question", "Question", { partNumbers: ["AB-1000"], rfqNumbers: ["5125"], note: "asks whether the quote covers every step" }),
+    ev("r3", "2026-03-04T17:00:00Z", "quote-sent", "Quote", { partNumbers: [], rfqNumbers: ["5120"], note: "quotes $10.00 each" })];
+  assert.equal(item(reconcile(board([range], events), { sourceIds: () => ["r1"] }), "case:ACME-R").lane, "needs-follow-up");
+  const single = kase("ACME-S", "2026-03-01T17:00:00Z", { reference: "RFQ 5120", sent: "2026-03-02T17:00:00Z" });
+  const plain = [ev("s1", "2026-03-01T17:00:00Z", "rfq", "RFQ 5120", { partNumbers: ["AB-1000"] }), ev("s2", "2026-03-03T17:00:00Z", "question", "Question", { partNumbers: ["AB-1000"], rfqNumbers: ["5120"], note: "asks about the quote" }), ev("s3", "2026-03-04T17:00:00Z", "quote-sent", "Quote", { partNumbers: [], rfqNumbers: ["5120"], note: "quotes $10.00 each" })];
+  assert.equal(item(reconcile(board([single], plain), { sourceIds: () => ["s1"] }), "case:ACME-S").lane, "sent");
+});
