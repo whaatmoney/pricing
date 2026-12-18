@@ -495,3 +495,13 @@ test("the board's last-sent date does not answer a question when it is a quote f
   const own = events.map((event) => (event.id === "q2" ? { ...event, partNumbers: ["AA-1000"] } : event));
   assert.equal(item(reconcile(board([sent], own), { sourceIds: () => ["m1"] }), "case:ACME-1").lane, "sent");
 });
+
+test("on a request with two parts, a later quote for one part leaves a question about the other unanswered", () => {
+  const sent = { ...kase("ACME-2", "2026-03-01T17:00:00Z", { parts: ["AA-1000", "BB-2000"], reference: "RFQ 5001", sent: "2026-03-02T17:00:00Z" }), lastSentAt: "2026-03-06T17:00:00.000Z" };
+  const events = [ev("m1", "2026-03-01T17:00:00Z", "rfq", "RFQ 5001", { partNumbers: ["AA-1000", "BB-2000"], rfqNumbers: ["5001"] }),
+    ev("m2", "2026-03-05T17:00:00Z", "question", "RE: RFQ 5001", { partNumbers: ["BB-2000"], rfqNumbers: ["5001"], note: "asks for revised pricing" }),
+    ev("q2", "2026-03-06T17:00:00Z", "quote-sent", "RFQ 5001", { partNumbers: ["AA-1000"], rfqNumbers: ["5001"], note: "quotes $10.00 each" })];
+  assert.equal(item(reconcile(board([sent], events), { sourceIds: () => ["m1"] }), "case:ACME-2").lane, "needs-follow-up");
+  const answered = events.map((event) => (event.id === "q2" ? { ...event, partNumbers: ["BB-2000 Rev A"] } : event));
+  assert.equal(item(reconcile(board([sent], answered), { sourceIds: () => ["m1"] }), "case:ACME-2").lane, "sent");
+});

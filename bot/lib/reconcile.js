@@ -251,7 +251,16 @@ export function reconcile(board, { sourceIds = () => [], overrides = {}, now = n
     const othersAt = new Set(quotes.filter((quote) => quote.by !== "thread" && !namesOurs(quote)).map(({ event }) => ms(event.at)));
     const boardKnownAt = othersAt.has(ms(kase.lastSentAt)) ? null : ms(kase.lastSentAt);
     const knownQuoteAt = [boardKnownAt, ...quotes.filter((quote) => quote.by !== "thread" && namesOurs(quote)).map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
-    const answeredAt = proven ? (knownQuoteAt || entry.asked || lastQuoteAt) : lastQuoteAt;
+    // A quote answers the customer's last message only when it is about the
+    // same part: on a request with several parts, a later quote for one part
+    // leaves a question about another unanswered.
+    const askedParts = lastInbound && ms(lastInbound.event.at) === lastCustomerAt ? (lastInbound.event.partNumbers || []).map(letters).filter(Boolean) : [];
+    const alike = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a)));
+    const leavesItOpen = (event) => { const quoted = (event.partNumbers || []).map(letters).filter(Boolean); return ms(event.at) > lastCustomerAt && askedParts.length > 0 && quoted.length > 0 && !quoted.some((part) => askedParts.some((asked) => alike(part, asked))); };
+    const known = quotes.filter((quote) => quote.by !== "thread" && namesOurs(quote));
+    const openAt = new Set(known.filter(({ event }) => leavesItOpen(event)).map(({ event }) => ms(event.at)));
+    const answeringAt = [openAt.has(boardKnownAt) ? null : boardKnownAt, ...known.filter(({ event }) => !leavesItOpen(event)).map(({ event }) => ms(event.at))].filter(Boolean).sort((a, b) => b - a)[0] || null;
+    const answeredAt = proven ? (answeringAt || entry.asked || lastQuoteAt) : lastQuoteAt;
     const cameBack = lastCustomerAt && answeredAt && lastCustomerAt > answeredAt && lastCustomerAt >= windowStart;
     const lastWords = lastInbound && ms(lastInbound.event.at) === lastCustomerAt ? lastInbound.event.note : (reminders.at(-1)?.note || "");
     // Wording never moves a request (owner's choice): a note that reads like
