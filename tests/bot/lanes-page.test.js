@@ -148,3 +148,33 @@ test("a line sent back for correction says so on the row, with who asked and why
   assert.match(row, /<span class="chip warn">Correction requested<\/span>/);
   assert.match(row, /Correction requested on [^<]* by Pat[^<]*: wrong finish &lt;b&gt; Rebuild before pricing\./);
 });
+
+test("each list can be sorted by its columns and every row can be pinned, with a value to sort by on each sortable cell", () => {
+  useOrg({ domain: "shop.example" });
+  const html = renderLanes(world());
+  const list = tab(html, "needs-pricing");
+  assert.match(list, /<th class="c-who" aria-sort="none"><button type="button" class="pv-sort" data-col="c-who"/);
+  assert.match(list, /<th class="c-wait" aria-sort="none"><button type="button" class="pv-sort" data-col="c-wait"/);
+  assert.ok(!/<th class="c-mid"[^>]*><button/.test(list));
+  const row = list.split('id="case-PRICE"')[1].split('<tr class="pv-detail"')[0];
+  assert.match(row, /<td data-v="acme[^"]*">/);
+  assert.match(row, /<td data-v="\d+" class="date">/);
+  assert.match(row, /<button type="button" class="pv-pin" aria-pressed="false"/);
+  assert.equal((html.match(/class="pv-pin"/g) || []).length, (html.match(/<tr class="pv-row/g) || []).length);
+  assert.match(html, /qpc-board-rows-pins/);
+});
+
+test("on a narrow screen, where the headings are hidden, each list has a sort picker with the same choices", () => {
+  useOrg({ domain: "shop.example" });
+  const list = tab(renderLanes(world()), "needs-pricing");
+  assert.match(list, /<select class="pv-sortsel" data-lane="needs-pricing"><option value="">The board's order<\/option><option value="c-who\|1">/);
+  assert.ok(!list.includes('value="c-mid|1"'));
+});
+
+test("a customer name with a dollar sign sorts by the name as written", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases.find((k) => k.caseId === "PRICE").customer = "Cash $$ & Carry $` Co";
+  const row = tab(renderLanes(b), "needs-pricing").split('id="case-PRICE"')[1];
+  assert.match(row, /<td data-v="cash \$\$ &amp; carry \$` co">/);
+});
