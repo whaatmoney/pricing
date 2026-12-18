@@ -253,7 +253,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
       <div class="pv-foot">${buttons}${kase?.page ? `<a class="btn ghost" href="${esc(kase.page)}">Full working ${ICON.chevron}</a>` : ""}</div></div>`;
     const search = [item.customer, item.reference, title, item.caseId, parts.join(" "), ...quotes.flatMap((q) => [q.subject, q.from, ...(q.to || [])])].join(" ").toLowerCase();
     return `<tr class="pv-row${late ? " urgent" : ""}"${item.caseId ? ` id="case-${esc(item.caseId)}"` : ""} data-row-key="${esc(item.key)}" data-done-key="${esc([item.key, lane, item.lastCustomerRequest || "", item.lastPriceSent || ""].join("|"))}" data-i="${index}" data-late="${late ? 1 : 0}" data-s="${esc(search)}" tabindex="0" role="button" aria-expanded="false">
-    ${cols.map(([, cls]) => (SORTABLE.has(cls) ? cell[cls].replace(/^<td/, `<td data-v="${esc(sortValue[cls] ?? "")}"`) : cell[cls])).join("\n    ")}
+    ${cols.map(([, cls]) => (SORTABLE.has(cls) ? cell[cls].replace(/^<td/, () => `<td data-v="${esc(sortValue[cls] ?? "")}"`) : cell[cls])).join("\n    ")}
     <td class="pv-donecell"><button type="button" class="pv-pin" aria-pressed="false" aria-label="Pin ${esc(item.customer || "row")} to the top of this list" title="Keep at the top of this list">Pin</button><label class="done-check pv-donebtn"><input type="checkbox" class="pv-done" aria-label="Mark ${esc(item.customer || "row")} done"><span>Done</span></label></td>
   </tr>
   <tr class="pv-detail" hidden><td colspan="${cols.length + 1}">${detail}</td></tr>`;
@@ -405,7 +405,9 @@ const toggle=(row)=>{const d=row.nextElementSibling,open=d.hidden;d.hidden=!open
 // A list's order is the viewer's own, kept in this browser only: done rows
 // sink to the bottom, pinned rows stay on top in the order they were pinned,
 // and the rest follow the column the viewer clicked, or the board's order.
-const latest=(key,obj)=>{const now=store(key);for(const k in obj)delete obj[k];Object.assign(obj,now)};
+// When the browser's storage cannot be read, the order in hand is kept.
+let unsaved=false;const keep=(key,obj)=>{try{localStorage.setItem(key,JSON.stringify(obj))}catch{unsaved=true}};
+const latest=(key,obj)=>{if(unsaved)return;let now;try{now=JSON.parse(localStorage.getItem(key)||"{}")}catch{return}if(!now||typeof now!=="object")return;for(const k in obj)delete obj[k];Object.assign(obj,now)};
 addEventListener("storage",e=>{if(e.key==="qpc-board-rows-pins"||e.key==="qpc-board-rows-sort"){latest("qpc-board-rows-pins",pins);latest("qpc-board-rows-sort",sorts);document.querySelectorAll(".pv-row").forEach(r=>r.dispatchEvent(new Event("pv-mark")));document.querySelectorAll(".pv-rows tbody").forEach(settle);refresh()}});
 const cellOf=(row,col)=>{const th=row.closest("table").querySelector("th."+col);return th?row.children[th.cellIndex]:null};
 const cmp=(a,b,col,dir)=>{const x=cellOf(a,col)?.dataset.v??"",y=cellOf(b,col)?.dataset.v??"";if(x===y)return 0;if(x==="")return 1;if(y==="")return -1;const n=Number(x),m=Number(y);return (Number.isNaN(n)||Number.isNaN(m)?(x<y?-1:1):n-m)*dir};
@@ -419,13 +421,13 @@ const settle=(body)=>{const table=body.closest("table"),sort=sorts[table.dataset
 // one click sorts, a second reverses, a third goes back to the board's order
 document.querySelectorAll(".pv-sort").forEach(btn=>btn.addEventListener("click",()=>{const table=btn.closest("table"),lane=table.dataset.lane,col=btn.dataset.col;latest("qpc-board-rows-sort",sorts);const now=sorts[lane];
  if(!now||now[0]!==col)sorts[lane]=[col,1];else if(now[1]>0)sorts[lane]=[col,-1];else delete sorts[lane];
- store("qpc-board-rows-sort",sorts);settle(table.tBodies[0]);refresh()}));
+ keep("qpc-board-rows-sort",sorts);settle(table.tBodies[0]);refresh()}));
 document.querySelectorAll(".pv-sortsel").forEach(sel=>sel.addEventListener("change",()=>{const lane=sel.dataset.lane,[col,dir]=sel.value.split("|");latest("qpc-board-rows-sort",sorts);
  if(col)sorts[lane]=[col,Number(dir)];else delete sorts[lane];
- store("qpc-board-rows-sort",sorts);settle(document.querySelector('table[data-lane="'+lane+'"]').tBodies[0]);refresh()}));
+ keep("qpc-board-rows-sort",sorts);settle(document.querySelector('table[data-lane="'+lane+'"]').tBodies[0]);refresh()}));
 document.querySelectorAll(".pv-row").forEach(row=>{const k=row.dataset.rowKey,dk=row.dataset.doneKey,box=row.querySelector(".pv-done"),pin=row.querySelector(".pv-pin");
  const mark=()=>{const on=Boolean(pins[k]);pin.setAttribute("aria-pressed",on);pin.textContent=on?"Pinned":"Pin";row.classList.toggle("pv-pinned",on)};mark();row.addEventListener("pv-mark",mark);
- pin.addEventListener("click",()=>{latest("qpc-board-rows-pins",pins);if(pins[k])delete pins[k];else pins[k]=Date.now();store("qpc-board-rows-pins",pins);mark();settle(row.parentElement)});
+ pin.addEventListener("click",()=>{latest("qpc-board-rows-pins",pins);if(pins[k])delete pins[k];else pins[k]=Date.now();keep("qpc-board-rows-pins",pins);mark();settle(row.parentElement)});
  if(opened[k])row.classList.add("pv-opened");if(done[dk]){box.checked=true;row.classList.add("pv-isdone")}
  row.addEventListener("click",e=>{if(e.target.closest("a,label,input,button"))return;toggle(row)});
  row.addEventListener("keydown",e=>{if(e.target!==row)return;if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle(row)}});

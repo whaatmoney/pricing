@@ -170,3 +170,11 @@ test("on a narrow screen, where the headings are hidden, each list has a sort pi
   assert.match(list, /<select class="pv-sortsel" data-lane="needs-pricing"><option value="">The board's order<\/option><option value="c-who\|1">/);
   assert.ok(!list.includes('value="c-mid|1"'));
 });
+
+test("a customer name with a dollar sign sorts by the name as written", () => {
+  useOrg({ domain: "shop.example" });
+  const b = world();
+  b.cases.find((k) => k.caseId === "PRICE").customer = "Cash $$ & Carry $` Co";
+  const row = tab(renderLanes(b), "needs-pricing").split('id="case-PRICE"')[1];
+  assert.match(row, /<td data-v="cash \$\$ &amp; carry \$` co">/);
+});
