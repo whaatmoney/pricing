@@ -44,6 +44,8 @@ const COLS = {
   confirm: [C.who, ["Price seen in the email", "c-mid"], C.asked, C.quote],
   sent: [C.who, ["Price in the email", "c-mid"], C.asked, C.quote],
 };
+// Columns a viewer can sort a list by. The text column in the middle is not one.
+const SORTABLE = new Set(["c-who", "c-due", "c-wait", "c-chased", "c-by", "c-quote", "c-date"]);
 const DEFAULT_COLS = [C.who, ["What it is", "c-mid"], C.last];
 // Built when a page is rendered: this module and board.js import each other.
 const tabsOf = () => [
@@ -220,6 +222,17 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
       "c-date": `<td class="date">${esc(day(lane === "sent" || lane === "confirm" ? item.asked || item.lastCustomerRequest : item.lastCustomerRequest || item.asked))}</td>`,
     };
 
+    // What each column sorts by: a name, a day, or a count. Empty sorts last.
+    const sortValue = {
+      "c-who": String(item.customer || "").toLowerCase(),
+      "c-due": dueDay(item) || "",
+      "c-wait": waited ?? "",
+      "c-chased": chased,
+      "c-by": lane === "waiting" ? String(person(asked.from) || "").toLowerCase() : "",
+      "c-quote": lastQuote?.at || item.lastPriceSent || "",
+      "c-date": (lane === "sent" || lane === "confirm" ? item.asked || item.lastCustomerRequest : item.lastCustomerRequest || item.asked) || "",
+    };
+
     // The unfolded detail: reason, the quote in one line, prices, history, actions.
     const quoteLines = quotes.slice(-3).reverse().map((q) => `<p class="pv-q"><span class="strong">${esc(stamp(q.at))}</span> · ${esc(person(q.from))} to ${esc((q.to || []).map(person).join(", ") || "recipient not recorded")} · ${q.link ? `<a href="${esc(q.link)}" target="_blank" rel="noopener">${esc(subject(q.subject) || "(no subject)")}</a>` : esc(subject(q.subject))}${q.note ? `<span class="why-not">${bold(q.note)}</span>` : ""}</p>`).join("");
     const button = (kind, primary) => { const def = { rfq: [kase?.rfqLink || firstIn?.link || item.link, "Open RFQ email"], reply: [lastIn?.link || item.link, "Open the customer's last email"], quote: [lastQuote?.link, "Open quote email"] }[kind]; return def?.[0] ? `<a class="btn ${primary ? "primary" : "ghost"}" href="${esc(def[0])}" target="_blank" rel="noopener">${def[1]} ${ICON.external}</a>` : ""; };
@@ -240,8 +253,8 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
       <div class="pv-foot">${buttons}${kase?.page ? `<a class="btn ghost" href="${esc(kase.page)}">Full working ${ICON.chevron}</a>` : ""}</div></div>`;
     const search = [item.customer, item.reference, title, item.caseId, parts.join(" "), ...quotes.flatMap((q) => [q.subject, q.from, ...(q.to || [])])].join(" ").toLowerCase();
     return `<tr class="pv-row${late ? " urgent" : ""}"${item.caseId ? ` id="case-${esc(item.caseId)}"` : ""} data-row-key="${esc(item.key)}" data-done-key="${esc([item.key, lane, item.lastCustomerRequest || "", item.lastPriceSent || ""].join("|"))}" data-i="${index}" data-late="${late ? 1 : 0}" data-s="${esc(search)}" tabindex="0" role="button" aria-expanded="false">
-    ${cols.map(([, cls]) => cell[cls]).join("\n    ")}
-    <td class="pv-donecell"><label class="done-check pv-donebtn"><input type="checkbox" class="pv-done" aria-label="Mark ${esc(item.customer || "row")} done"><span>Done</span></label></td>
+    ${cols.map(([, cls]) => (SORTABLE.has(cls) ? cell[cls].replace(/^<td/, `<td data-v="${esc(sortValue[cls] ?? "")}"`) : cell[cls])).join("\n    ")}
+    <td class="pv-donecell"><button type="button" class="pv-pin" aria-pressed="false" aria-label="Pin ${esc(item.customer || "row")} to the top of this list" title="Keep at the top of this list">Pin</button><label class="done-check pv-donebtn"><input type="checkbox" class="pv-done" aria-label="Mark ${esc(item.customer || "row")} done"><span>Done</span></label></td>
   </tr>
   <tr class="pv-detail" hidden><td colspan="${cols.length + 1}">${detail}</td></tr>`;
   };
@@ -250,7 +263,7 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
   const count = (key) => (groups[key] || []).length;
   const moreCount = MORE.reduce((sum, [key]) => sum + count(key), 0);
   const table = (key) => { const items = groups[key] || [], cols = COLS[key] || DEFAULT_COLS;
-    return items.length ? `<div class="scroll"><table class="queue chase pv-rows" data-lane="${key}"><thead><tr>${cols.map(([label, cls]) => `<th class="${cls}">${label}</th>`).join("")}<th class="c-done"><span class="visually-hidden">Done</span></th></tr></thead><tbody>${items.map((item, index) => row(item, key, index)).join("")}</tbody></table></div>` : `<p class="empty">${ICON.check}<span>Nothing here.</span></p>`; };
+    return items.length ? `<div class="scroll"><table class="queue chase pv-rows" data-lane="${key}"><thead><tr>${cols.map(([label, cls]) => (SORTABLE.has(cls) ? `<th class="${cls}" aria-sort="none"><button type="button" class="pv-sort" data-col="${cls}" title="Sort by this column">${label}<span class="pv-arrow" aria-hidden="true"></span></button></th>` : `<th class="${cls}">${label}</th>`)).join("")}<th class="c-done"><span class="visually-hidden">Pin and Done</span></th></tr></thead><tbody>${items.map((item, index) => row(item, key, index)).join("")}</tbody></table></div>` : `<p class="empty">${ICON.check}<span>Nothing here.</span></p>`; };
   const ledes = Object.fromEntries([...TABS.map(([key, , lede]) => [key, lede]), ["more", "Kept and counted, out of the lists above. Nothing is closed."]]);
   const alerts = boardAlerts(board);
   const owed = count("needs-pricing") + count("needs-follow-up");
@@ -311,7 +324,7 @@ const LANES_STYLE = `
 .pv-find{font:inherit;font-size:13px;padding:var(--s1) var(--s3);border:1px solid var(--line-2);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);width:min(260px,100%);margin-left:auto}
 .pv-find:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .pv-rows{width:100%;table-layout:fixed}
-.pv-rows th.c-who{width:25%}.pv-rows th.c-due{width:84px}.pv-rows th.c-wait{width:112px}.pv-row td.date .why-not:not(.pv-to){white-space:nowrap}.pv-rows th.c-chased{width:66px}.pv-rows th.c-quote{width:152px}.pv-rows th.c-by{width:120px}.pv-rows th.c-date{width:78px}.pv-rows th.c-done{width:92px}
+.pv-rows th.c-who{width:25%}.pv-rows th.c-due{width:84px}.pv-rows th.c-wait{width:112px}.pv-row td.date .why-not:not(.pv-to){white-space:nowrap}.pv-rows th.c-chased{width:66px}.pv-rows th.c-quote{width:152px}.pv-rows th.c-by{width:120px}.pv-rows th.c-date{width:78px}.pv-rows th.c-done{width:148px}
 .pv-row{cursor:pointer;transition:background .15s}.pv-row:hover{background:var(--surface-2)}
 .pv-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .pv-row td{vertical-align:top;overflow-wrap:anywhere}
@@ -329,6 +342,16 @@ const LANES_STYLE = `
 .pv-donecell{text-align:right}
 .pv-donebtn{white-space:nowrap;overflow-wrap:normal;padding:var(--s1) var(--s2);border:1px solid var(--line-2);border-radius:var(--radius-sm);background:var(--surface);transition:background .15s,border-color .15s}
 .pv-donebtn:hover{background:var(--surface-2)}
+.pv-donecell{white-space:nowrap}
+.pv-pin{font:inherit;font-size:12px;cursor:pointer;margin-right:var(--s1);padding:var(--s1) var(--s2);border:1px solid var(--line-2);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink-2);transition:background .15s,border-color .15s}
+.pv-pin:hover{background:var(--surface-2)}.pv-pin:focus-visible,.pv-sort:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.pv-pin[aria-pressed=true]{background:var(--warn-bg);border-color:transparent;color:var(--warn)}
+.pv-row.pv-pinned td:first-child{box-shadow:inset 3px 0 0 var(--warn)}.pv-row.pv-pinned.urgent td:first-child{box-shadow:inset 3px 0 0 var(--alert)}
+.pv-sort{font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+.pv-sort:hover{color:var(--ink)}
+.pv-arrow{display:inline-block;width:1em;margin-left:2px}
+th[aria-sort=ascending] .pv-arrow::after{content:"▲";font-size:9px}th[aria-sort=descending] .pv-arrow::after{content:"▼";font-size:9px}
+th[aria-sort=ascending] .pv-sort,th[aria-sort=descending] .pv-sort{color:var(--ink)}
 .pv-isdone .pv-donebtn{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
 .pv-detail>td{padding:0 0 var(--s4)}
 .pv-panel{background:var(--surface);border:1px solid var(--line-2);border-radius:var(--radius-sm);padding:var(--s4) var(--s5);box-shadow:var(--shadow)}
@@ -360,7 +383,7 @@ function lanesScript({ ledes, sentTotal }) {
   return `const LEDES=${JSON.stringify(ledes)};
 const links=[...document.querySelectorAll(".tabs a")],tabs=[...document.querySelectorAll(".pv-tab")],find=document.getElementById("find"),none=document.getElementById("none"),headline=document.getElementById("headline"),lede=document.getElementById("lede");
 const store=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||"{}");localStorage.setItem(k,JSON.stringify(v))}catch{return {}}};
-const done=store("qpc-board-rows-done"),opened=store("qpc-board-rows-opened");
+const done=store("qpc-board-rows-done"),opened=store("qpc-board-rows-opened"),pins=store("qpc-board-rows-pins"),sorts=store("qpc-board-rows-sort");
 let current=tabs[0].dataset.tab;
 const s=(n,one,many)=>n+" "+(n===1?one:many);
 const left=(key)=>{const rows=[...document.querySelectorAll('.pv-tab[data-tab="'+key+'"] .pv-row')].filter(r=>!r.classList.contains("pv-isdone"));return {n:rows.length,late:rows.filter(r=>r.dataset.late==="1").length}};
@@ -370,14 +393,27 @@ const HEAD={"needs-pricing":c=>c.n?s(c.n,"request needs","requests need")+" a pr
  confirm:c=>c.n?s(c.n,"quote","quotes")+" to confirm.":"Nothing left to confirm.",
  sent:c=>s(c.n,"quote","quotes")+" sent in the last ${SENT_DAYS} days, of ${sentTotal} in all.",
  more:c=>s(c.n,"item","items")+" kept out of the lists."};
-const refresh=()=>{links.forEach(a=>{a.querySelector("small").textContent=left(a.dataset.t).n});headline.textContent=HEAD[current](left(current));lede.textContent=LEDES[current]};
+const refresh=()=>{links.forEach(a=>{a.querySelector("small").textContent=left(a.dataset.t).n});headline.textContent=HEAD[current](left(current));const own=sorts[current],th=own&&document.querySelector('.pv-tab[data-tab="'+current+'"] th.'+own[0]);lede.textContent=th?"In your order: sorted by "+th.textContent.trim()+(own[1]>0?", lowest first":", highest first")+". Click the heading again to change it; a third click returns the board's order.":LEDES[current]};
 const show=(key,keep)=>{if(!tabs.some(t=>t.dataset.tab===key))return;current=key;links.forEach(a=>a.classList.toggle("active",a.dataset.t===key));tabs.forEach(t=>t.hidden=t.dataset.tab!==key);refresh();if(!keep)scrollTo(0,0);history.replaceState(null,"","#"+key)};
 links.forEach(a=>a.addEventListener("click",e=>{e.preventDefault();show(a.dataset.t)}));
 document.querySelectorAll(".pv-jump a").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();document.querySelector(a.getAttribute("href")).scrollIntoView({behavior:"smooth",block:"start"})}));
 const toggle=(row)=>{const d=row.nextElementSibling,open=d.hidden;d.hidden=!open;row.setAttribute("aria-expanded",open);if(open){row.classList.add("pv-opened");opened[row.dataset.rowKey]=1;store("qpc-board-rows-opened",opened)}};
-// done rows sink to the bottom of their list, in their original order
-const settle=(body)=>{const rows=[...body.querySelectorAll(".pv-row")].sort((a,b)=>(a.classList.contains("pv-isdone")-b.classList.contains("pv-isdone"))||(a.dataset.i-b.dataset.i));for(const r of rows){const d=r.nextElementSibling;body.append(r,d)}};
-document.querySelectorAll(".pv-row").forEach(row=>{const k=row.dataset.rowKey,dk=row.dataset.doneKey,box=row.querySelector(".pv-done");
+// A list's order is the viewer's own, kept in this browser only: done rows
+// sink to the bottom, pinned rows stay on top in the order they were pinned,
+// and the rest follow the column the viewer clicked, or the board's order.
+const cellOf=(row,col)=>{const th=row.closest("table").querySelector("th."+col);return th?row.children[th.cellIndex]:null};
+const cmp=(a,b,col,dir)=>{const x=cellOf(a,col)?.dataset.v??"",y=cellOf(b,col)?.dataset.v??"";if(x===y)return 0;if(x==="")return 1;if(y==="")return -1;const n=Number(x),m=Number(y);return (Number.isNaN(n)||Number.isNaN(m)?(x<y?-1:1):n-m)*dir};
+const settle=(body)=>{const table=body.closest("table"),sort=sorts[table.dataset.lane];
+ table.querySelectorAll("th[aria-sort]").forEach(th=>th.setAttribute("aria-sort",sort&&th.classList.contains(sort[0])?(sort[1]>0?"ascending":"descending"):"none"));
+ const rows=[...body.querySelectorAll(".pv-row")].sort((a,b)=>(a.classList.contains("pv-isdone")-b.classList.contains("pv-isdone"))||((pins[b.dataset.rowKey]?1:0)-(pins[a.dataset.rowKey]?1:0))||((pins[a.dataset.rowKey]||0)-(pins[b.dataset.rowKey]||0))||(sort?cmp(a,b,sort[0],sort[1]):0)||(a.dataset.i-b.dataset.i));
+ for(const r of rows){const d=r.nextElementSibling;body.append(r,d)}};
+// one click sorts, a second reverses, a third goes back to the board's order
+document.querySelectorAll(".pv-sort").forEach(btn=>btn.addEventListener("click",()=>{const table=btn.closest("table"),lane=table.dataset.lane,col=btn.dataset.col,now=sorts[lane];
+ if(!now||now[0]!==col)sorts[lane]=[col,1];else if(now[1]>0)sorts[lane]=[col,-1];else delete sorts[lane];
+ store("qpc-board-rows-sort",sorts);settle(table.tBodies[0]);refresh()}));
+document.querySelectorAll(".pv-row").forEach(row=>{const k=row.dataset.rowKey,dk=row.dataset.doneKey,box=row.querySelector(".pv-done"),pin=row.querySelector(".pv-pin");
+ const mark=()=>{const on=Boolean(pins[k]);pin.setAttribute("aria-pressed",on);pin.textContent=on?"Pinned":"Pin";row.classList.toggle("pv-pinned",on)};mark();
+ pin.addEventListener("click",()=>{if(pins[k])delete pins[k];else pins[k]=Date.now();store("qpc-board-rows-pins",pins);mark();settle(row.parentElement)});
  if(opened[k])row.classList.add("pv-opened");if(done[dk]){box.checked=true;row.classList.add("pv-isdone")}
  row.addEventListener("click",e=>{if(e.target.closest("a,label,input,button"))return;toggle(row)});
  row.addEventListener("keydown",e=>{if(e.target!==row)return;if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle(row)}});
