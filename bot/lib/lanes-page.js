@@ -263,7 +263,8 @@ export function renderLanes(board, { badge = null, outputsDir = null, approvers 
   const count = (key) => (groups[key] || []).length;
   const moreCount = MORE.reduce((sum, [key]) => sum + count(key), 0);
   const table = (key) => { const items = groups[key] || [], cols = COLS[key] || DEFAULT_COLS;
-    return items.length ? `<div class="scroll"><table class="queue chase pv-rows" data-lane="${key}"><thead><tr>${cols.map(([label, cls]) => (SORTABLE.has(cls) ? `<th class="${cls}" aria-sort="none"><button type="button" class="pv-sort" data-col="${cls}" title="Sort by this column">${label}<span class="pv-arrow" aria-hidden="true"></span></button></th>` : `<th class="${cls}">${label}</th>`)).join("")}<th class="c-done"><span class="visually-hidden">Pin and Done</span></th></tr></thead><tbody>${items.map((item, index) => row(item, key, index)).join("")}</tbody></table></div>` : `<p class="empty">${ICON.check}<span>Nothing here.</span></p>`; };
+    const pick = `<label class="pv-sortpick">Sort by <select class="pv-sortsel" data-lane="${key}"><option value="">The board's order</option>${cols.filter(([, cls]) => SORTABLE.has(cls)).map(([label, cls]) => `<option value="${cls}|1">${label}, lowest first</option><option value="${cls}|-1">${label}, highest first</option>`).join("")}</select></label>`;
+    return items.length ? `${pick}<div class="scroll"><table class="queue chase pv-rows" data-lane="${key}"><thead><tr>${cols.map(([label, cls]) => (SORTABLE.has(cls) ? `<th class="${cls}" aria-sort="none"><button type="button" class="pv-sort" data-col="${cls}" title="Sort by this column">${label}<span class="pv-arrow" aria-hidden="true"></span></button></th>` : `<th class="${cls}">${label}</th>`)).join("")}<th class="c-done"><span class="visually-hidden">Pin and Done</span></th></tr></thead><tbody>${items.map((item, index) => row(item, key, index)).join("")}</tbody></table></div>` : `<p class="empty">${ICON.check}<span>Nothing here.</span></p>`; };
   const ledes = Object.fromEntries([...TABS.map(([key, , lede]) => [key, lede]), ["more", "Kept and counted, out of the lists above. Nothing is closed."]]);
   const alerts = boardAlerts(board);
   const owed = count("needs-pricing") + count("needs-follow-up");
@@ -347,6 +348,8 @@ const LANES_STYLE = `
 .pv-pin:hover{background:var(--surface-2)}.pv-pin:focus-visible,.pv-sort:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .pv-pin[aria-pressed=true]{background:var(--warn-bg);border-color:transparent;color:var(--warn)}
 .pv-row.pv-pinned td:first-child{box-shadow:inset 3px 0 0 var(--warn)}.pv-row.pv-pinned.urgent td:first-child{box-shadow:inset 3px 0 0 var(--alert)}
+.pv-sortpick{display:none;font-size:13px;color:var(--ink-2);margin:0 0 var(--s2)}
+.pv-sortsel{font:inherit;font-size:13px;margin-left:var(--s1);padding:var(--s1) var(--s2);border:1px solid var(--line-2);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink)}
 .pv-sort{font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
 .pv-sort:hover{color:var(--ink)}
 .pv-arrow{display:inline-block;width:1em;margin-left:2px}
@@ -368,6 +371,7 @@ th[aria-sort=ascending] .pv-sort,th[aria-sort=descending] .pv-sort{color:var(--i
 .pv-none{color:var(--ink-3);padding:var(--s5) 0}
 @media (max-width:700px){
  .pv-find{width:100%;margin:var(--s2) 0 0;order:3}.topbar-inner{flex-wrap:wrap}
+ .pv-sortpick{display:block}
  .pv-rows thead{display:none}.pv-rows,.pv-rows tbody{display:block}
  .pv-row{display:grid;grid-template-columns:1fr auto;gap:2px var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
  .pv-row td{display:block;border:0;padding:0}.pv-row td:first-child{grid-column:1}.pv-row .pv-donecell{grid-column:2;grid-row:1}
@@ -393,7 +397,7 @@ const HEAD={"needs-pricing":c=>c.n?s(c.n,"request needs","requests need")+" a pr
  confirm:c=>c.n?s(c.n,"quote","quotes")+" to confirm.":"Nothing left to confirm.",
  sent:c=>s(c.n,"quote","quotes")+" sent in the last ${SENT_DAYS} days, of ${sentTotal} in all.",
  more:c=>s(c.n,"item","items")+" kept out of the lists."};
-const refresh=()=>{links.forEach(a=>{a.querySelector("small").textContent=left(a.dataset.t).n});headline.textContent=HEAD[current](left(current));const own=sorts[current],th=own&&document.querySelector('.pv-tab[data-tab="'+current+'"] th.'+own[0]);lede.textContent=th?"In your order: sorted by "+th.textContent.trim()+(own[1]>0?", lowest first":", highest first")+". Click the heading again to change it; a third click returns the board's order.":LEDES[current]};
+const refresh=()=>{links.forEach(a=>{a.querySelector("small").textContent=left(a.dataset.t).n});headline.textContent=HEAD[current](left(current));const own=sorts[current],th=own&&document.querySelector('.pv-tab[data-tab="'+current+'"] th.'+own[0]);lede.textContent=th?"In your order: sorted by "+th.textContent.trim()+(own[1]>0?", lowest first":", highest first")+". Pinned rows stay on top.":LEDES[current]};
 const show=(key,keep)=>{if(!tabs.some(t=>t.dataset.tab===key))return;current=key;links.forEach(a=>a.classList.toggle("active",a.dataset.t===key));tabs.forEach(t=>t.hidden=t.dataset.tab!==key);refresh();if(!keep)scrollTo(0,0);history.replaceState(null,"","#"+key)};
 links.forEach(a=>a.addEventListener("click",e=>{e.preventDefault();show(a.dataset.t)}));
 document.querySelectorAll(".pv-jump a").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();document.querySelector(a.getAttribute("href")).scrollIntoView({behavior:"smooth",block:"start"})}));
@@ -401,19 +405,27 @@ const toggle=(row)=>{const d=row.nextElementSibling,open=d.hidden;d.hidden=!open
 // A list's order is the viewer's own, kept in this browser only: done rows
 // sink to the bottom, pinned rows stay on top in the order they were pinned,
 // and the rest follow the column the viewer clicked, or the board's order.
+const latest=(key,obj)=>{const now=store(key);for(const k in obj)delete obj[k];Object.assign(obj,now)};
+addEventListener("storage",e=>{if(e.key==="qpc-board-rows-pins"||e.key==="qpc-board-rows-sort"){latest("qpc-board-rows-pins",pins);latest("qpc-board-rows-sort",sorts);document.querySelectorAll(".pv-row").forEach(r=>r.dispatchEvent(new Event("pv-mark")));document.querySelectorAll(".pv-rows tbody").forEach(settle);refresh()}});
 const cellOf=(row,col)=>{const th=row.closest("table").querySelector("th."+col);return th?row.children[th.cellIndex]:null};
 const cmp=(a,b,col,dir)=>{const x=cellOf(a,col)?.dataset.v??"",y=cellOf(b,col)?.dataset.v??"";if(x===y)return 0;if(x==="")return 1;if(y==="")return -1;const n=Number(x),m=Number(y);return (Number.isNaN(n)||Number.isNaN(m)?(x<y?-1:1):n-m)*dir};
 const settle=(body)=>{const table=body.closest("table"),sort=sorts[table.dataset.lane];
  table.querySelectorAll("th[aria-sort]").forEach(th=>th.setAttribute("aria-sort",sort&&th.classList.contains(sort[0])?(sort[1]>0?"ascending":"descending"):"none"));
  const rows=[...body.querySelectorAll(".pv-row")].sort((a,b)=>(a.classList.contains("pv-isdone")-b.classList.contains("pv-isdone"))||((pins[b.dataset.rowKey]?1:0)-(pins[a.dataset.rowKey]?1:0))||((pins[a.dataset.rowKey]||0)-(pins[b.dataset.rowKey]||0))||(sort?cmp(a,b,sort[0],sort[1]):0)||(a.dataset.i-b.dataset.i));
- for(const r of rows){const d=r.nextElementSibling;body.append(r,d)}};
+ const picker=document.querySelector('.pv-sortsel[data-lane="'+table.dataset.lane+'"]');if(picker)picker.value=sort?sort[0]+"|"+sort[1]:"";
+ const held=document.activeElement;
+ for(const r of rows){const d=r.nextElementSibling;body.append(r,d)}
+ if(held&&held!==document.activeElement&&body.contains(held))held.focus()};
 // one click sorts, a second reverses, a third goes back to the board's order
-document.querySelectorAll(".pv-sort").forEach(btn=>btn.addEventListener("click",()=>{const table=btn.closest("table"),lane=table.dataset.lane,col=btn.dataset.col,now=sorts[lane];
+document.querySelectorAll(".pv-sort").forEach(btn=>btn.addEventListener("click",()=>{const table=btn.closest("table"),lane=table.dataset.lane,col=btn.dataset.col;latest("qpc-board-rows-sort",sorts);const now=sorts[lane];
  if(!now||now[0]!==col)sorts[lane]=[col,1];else if(now[1]>0)sorts[lane]=[col,-1];else delete sorts[lane];
  store("qpc-board-rows-sort",sorts);settle(table.tBodies[0]);refresh()}));
+document.querySelectorAll(".pv-sortsel").forEach(sel=>sel.addEventListener("change",()=>{const lane=sel.dataset.lane,[col,dir]=sel.value.split("|");latest("qpc-board-rows-sort",sorts);
+ if(col)sorts[lane]=[col,Number(dir)];else delete sorts[lane];
+ store("qpc-board-rows-sort",sorts);settle(document.querySelector('table[data-lane="'+lane+'"]').tBodies[0]);refresh()}));
 document.querySelectorAll(".pv-row").forEach(row=>{const k=row.dataset.rowKey,dk=row.dataset.doneKey,box=row.querySelector(".pv-done"),pin=row.querySelector(".pv-pin");
- const mark=()=>{const on=Boolean(pins[k]);pin.setAttribute("aria-pressed",on);pin.textContent=on?"Pinned":"Pin";row.classList.toggle("pv-pinned",on)};mark();
- pin.addEventListener("click",()=>{if(pins[k])delete pins[k];else pins[k]=Date.now();store("qpc-board-rows-pins",pins);mark();settle(row.parentElement)});
+ const mark=()=>{const on=Boolean(pins[k]);pin.setAttribute("aria-pressed",on);pin.textContent=on?"Pinned":"Pin";row.classList.toggle("pv-pinned",on)};mark();row.addEventListener("pv-mark",mark);
+ pin.addEventListener("click",()=>{latest("qpc-board-rows-pins",pins);if(pins[k])delete pins[k];else pins[k]=Date.now();store("qpc-board-rows-pins",pins);mark();settle(row.parentElement)});
  if(opened[k])row.classList.add("pv-opened");if(done[dk]){box.checked=true;row.classList.add("pv-isdone")}
  row.addEventListener("click",e=>{if(e.target.closest("a,label,input,button"))return;toggle(row)});
  row.addEventListener("keydown",e=>{if(e.target!==row)return;if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle(row)}});

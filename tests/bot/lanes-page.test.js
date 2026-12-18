@@ -163,3 +163,10 @@ test("each list can be sorted by its columns and every row can be pinned, with a
   assert.equal((html.match(/class="pv-pin"/g) || []).length, (html.match(/<tr class="pv-row/g) || []).length);
   assert.match(html, /qpc-board-rows-pins/);
 });
+
+test("on a narrow screen, where the headings are hidden, each list has a sort picker with the same choices", () => {
+  useOrg({ domain: "shop.example" });
+  const list = tab(renderLanes(world()), "needs-pricing");
+  assert.match(list, /<select class="pv-sortsel" data-lane="needs-pricing"><option value="">The board's order<\/option><option value="c-who\|1">/);
+  assert.ok(!list.includes('value="c-mid|1"'));
+});
