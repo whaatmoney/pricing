@@ -22,6 +22,12 @@ import path from "node:path";
 //   other: kept for the record only (a receipt confirmation, a PO).
 export const MAIL_KINDS = ["rfq", "followup", "question", "secure", "quote-sent", "ack", "other"];
 export const ASKING_KINDS = new Set(["rfq", "followup", "question", "secure"]);
+// What our own reply without a price did, written by the mail check on an
+// "ack": "receipt" only says the request arrived, "asked" asks the customer
+// for something needed to quote, "working" says a named person is on it,
+// "unread" could not be read (it may carry the price), "other" is anything
+// else. Optional: an ack without it is shown as a reply and sorted nowhere.
+export const REPLY_KINDS = ["receipt", "asked", "working", "unread", "other"];
 const OUTBOUND_KINDS = new Set(["quote-sent", "ack"]);
 // The own domain, the mail sources one complete run searches and the
 // never-read mailboxes come from private config through org.js.
@@ -83,8 +89,15 @@ export function normalizeEvent(event, index = 0) {
   } else if (ASKING_KINDS.has(event.kind) && from && customerDomain && domainOf(from) !== customerDomain) {
     warnings.push(`${where}: sender ${from} is not at ${customerDomain} (forwarded?)`);
   }
+  let reply = null;
+  if (event.reply != null) {
+    if (event.kind !== "ack") warnings.push(`${where}: reply belongs on an ack only; left out of this ${event.kind}`);
+    else if (!REPLY_KINDS.includes(event.reply)) fail(`reply must be one of ${REPLY_KINDS.join(", ")}, or left out`);
+    else reply = event.reply;
+  }
+  const { reply: _given, ...rest } = event;
   const stored = {
-    mailbox: null, subject: "", note: "", ...event,
+    mailbox: null, subject: "", note: "", ...rest, ...(reply ? { reply } : {}),
     at, from: from || null, to, partNumbers: event.partNumbers || [], rfqNumbers: event.rfqNumbers || [],
     customerDomain: customerDomain || null, itemId: itemIdFromLink(event.link), dueDate: event.dueDate || null,
   };
@@ -175,6 +188,9 @@ function caseTokens(kase) {
 }
 const sharesToken = (tokens, own) => tokens.some((token) => own.some((mine) => mine === token || mine.includes(token) || token.includes(mine)));
 const caseDomains = (kase) => (kase.customerRecord?.emailDomains || []).map(lower);
+
+// The matching pieces, for the read-only reconciliation (reconcile.js), so each rule still lives once.
+export const linkParts = { eventTokens, caseTokens, sharesToken, caseDomains, rfqDigits, caseRfqNumbers };
 
 // Messages about this case: the customer's domain and a shared part or RFQ number.
 export function caseMail(kase, events) {

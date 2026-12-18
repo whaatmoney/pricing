@@ -475,3 +475,6 @@ ${PAGE_SCRIPT}
 </body>
 </html>`;
 }
+
+// For a read-only view that reuses this page's wording for how a price was reached.
+export const pageParts = { story, groupLines };

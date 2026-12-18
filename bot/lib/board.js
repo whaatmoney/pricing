@@ -13,6 +13,7 @@ import { readManifest } from "./router-snapshot.js";
 import { readRecheck, recheckIndex } from "./recheck.js";
 import { poTotal, priceSource } from "./review-card.js";
 import { quoteEmailAt } from "./sent-quote.js";
+import { renderLanes } from "./lanes-page.js";
 
 // The pricing front door: where the price pages live. One page joins the mail
 // monitor's view of every RFQ with the pricing side's work on it: which RFQs
@@ -24,6 +25,9 @@ import { quoteEmailAt } from "./sent-quote.js";
 export const BOARD_FILE = "CLAUDE-DECISIONS-OPEN.html";
 // Every sent quote, newest first, written next to the board.
 export const SENT_FILE = "CLAUDE-DECISIONS-SENT.html";
+// The card layout the board had before the lists: every card and the log, one
+// click from the board.
+export const CARDS_FILE = "CLAUDE-DECISIONS-CARDS.html";
 // A sent quote stays on the board this many business days after it went out,
 // then only on the Sent quotes page (pricing owner, 2026-10-26: "2 business
 // days, a Sent quotes page that keeps everything"). config.sentOnBoardDays
@@ -910,7 +914,7 @@ function placementTable(placements) {
 }
 
 // One plain line on what Claude's last mail check searched and found.
-function claudeRunLine(view) {
+export function claudeRunLine(view) {
   if (!view) return "";
   const run = view.run;
   if (!run) return `<p class="runline">Claude mail check reached ${esc(when(view.cutoff))}.</p>`;
@@ -1131,7 +1135,9 @@ function section(id, title, count, lede, body) {
 // The scripts the board and the Sent quotes page share: the missed-refresh
 // banner, opened marks, done marks and the sort order. Done cards sink to the
 // bottom of their group on the board only; the Sent quotes page keeps its order.
-function pageScript(board, { sinkDone = true } = {}) {
+// The check a page runs when it is opened, so a board nothing has rebuilt still
+// says so. It fills the element with id "board-stale".
+export function staleScript(board) {
   return `// Checked when the page is opened, so a board nothing has rebuilt still says so.
 (() => {
   const generated = Date.parse(${JSON.stringify(board.generatedAt)});
@@ -1153,7 +1159,11 @@ function pageScript(board, { sinkDone = true } = {}) {
     banner.textContent = "This board has not refreshed for " + Math.round(minutes / 60) + " hours (built " + built + "). The pricing sync may have stopped; do not rely on it until it refreshes.";
     banner.hidden = false;
   }
-})();
+})();`;
+}
+
+function pageScript(board, { sinkDone = true } = {}) {
+  return `${staleScript(board)}
 ${SCRIPT}
 // Marks the price pages this viewer has opened, so progress down the list shows.
 // A per-viewer convenience: the board reads the same without it.
@@ -1244,7 +1254,36 @@ ${SCRIPT}
 `;
 }
 
-export function renderBoard(board, { badge = null } = {}) {
+// What is wrong with the board's own inputs right now, in words for the top of
+// a page. Shared by every page that shows the board.
+// The line at the foot of a board page: when the mail was last checked, when
+// the data last synced, and the code the page was built from.
+export function freshFooter(board, badge = null) {
+  const monitor = board.monitor, claude = board.claudeMail, sync = board.lastSync;
+  return `<footer class="fresh">${badge ? `<img class="badge" src="${badge}" alt="" width="20" height="20">` : ""}<span>
+    ${monitor ? `<span class="${monitor.stale ? "stale" : ""}">Mail checked ${when(monitor.cutoff)} (Codex mail monitor)</span>${claude?.cutoff ? ` · <span class="${claude.stale ? "stale" : ""}">${when(claude.cutoff)} (Claude mail check)</span>` : ""}${monitor.report ? ` · <a href="${esc(monitor.report)}">latest check</a>` : ""} · ` : ""}${sync ? `synced ${when(sync.at)}${sync.imports.length ? ` (imported ${sync.imports.map((item) => `${esc(item.fileName)} ${esc(item.outcome)}`).join(", ")})` : ""}` : "no sync has run yet"}
+${board.chasing ? ` · front desk chat read ${when(board.chasing.readAt)}` : ""}${board.codeVersion ? ` · board code ${esc(board.codeVersion)}` : ""}
+    <br>Private working file · keep inside QPC</span>
+  </footer>`;
+}
+
+export function boardAlerts(board) {
+  const monitor = board.monitor;
+  const sync = board.lastSync;
+  const rejected = (sync?.imports || []).filter((item) => item.outcome !== "accepted" && item.outcome !== "replay-noop" && item.outcome !== "archived-older");
+  const claude = board.claudeMail;
+  return [
+    ...(monitor?.stale ? [`Codex mail monitor data is STALE: its last successful check was ${monitor.cutoff ? when(monitor.cutoff) : "never recorded"}. The "No page yet" and "Quote still owed" lists and its quote-sent marks may be out of date.${claude?.fresh ? ` Claude's mail check is current (${when(claude.cutoff)}) and still adds what it finds.` : ""}`] : []),
+    ...(claude?.stale ? [`Claude's mail check last reached ${claude.cutoff ? when(claude.cutoff) : "no time recorded"}: its hourly runs may have stopped. Check the qpc-claude-mail-check task's runs.`] : []),
+    ...(claude?.run && claude.failed.length ? [`Claude's last mail check (${when(claude.run.finishedAt || claude.run.runStart)}) could not search ${claude.failed.join(", ")}; its cutoff was held, so the next run searches that time again.`] : []),
+    ...rejected.map((item) => item.outcome === "not-downloaded"
+      ? `Router History export ${item.fileName} is in OneDrive but not downloaded to this Mac, so the background sync can't read it. Open the ROUTER HISTORY folder in Finder (or set it to "Always Keep on This Device"), or ask Claude to import it. Prices still use the last good snapshot.`
+      : `Router History export ${item.fileName} was ${item.outcome}${item.failures.length ? ` (${item.failures.join(", ")})` : ""}. Prices still use the last good snapshot.`),
+    ...(sync?.errors || []).map((error) => `Sync error: ${error}`),
+  ];
+}
+
+export function renderBoard(board, { badge = null, home = null } = {}) {
   const now = new Date(board.generatedAt);
   const grouped = { ready: [], facts: [], decided: [], sent: [] };
   for (const kase of board.cases) grouped[caseGroup(kase)].push(kase);
@@ -1256,17 +1295,8 @@ export function renderBoard(board, { badge = null } = {}) {
   const feedback = board.cases.flatMap((kase) => kase.feedback);
   const monitor = board.monitor;
   const sync = board.lastSync;
-  const rejected = (sync?.imports || []).filter((item) => item.outcome !== "accepted" && item.outcome !== "replay-noop" && item.outcome !== "archived-older");
   const claude = board.claudeMail;
-  const alerts = [
-    ...(monitor?.stale ? [`Codex mail monitor data is STALE: its last successful check was ${monitor.cutoff ? when(monitor.cutoff) : "never recorded"}. The "No page yet" and "Quote still owed" lists and its quote-sent marks may be out of date.${claude?.fresh ? ` Claude's mail check is current (${when(claude.cutoff)}) and still adds what it finds.` : ""}`] : []),
-    ...(claude?.stale ? [`Claude's mail check last reached ${claude.cutoff ? when(claude.cutoff) : "no time recorded"}: its hourly runs may have stopped. Check the qpc-claude-mail-check task's runs.`] : []),
-    ...(claude?.run && claude.failed.length ? [`Claude's last mail check (${when(claude.run.finishedAt || claude.run.runStart)}) could not search ${claude.failed.join(", ")}; its cutoff was held, so the next run searches that time again.`] : []),
-    ...rejected.map((item) => item.outcome === "not-downloaded"
-      ? `Router History export ${item.fileName} is in OneDrive but not downloaded to this Mac, so the background sync can't read it. Open the ROUTER HISTORY folder in Finder (or set it to "Always Keep on This Device"), or ask Claude to import it. Prices still use the last good snapshot.`
-      : `Router History export ${item.fileName} was ${item.outcome}${item.failures.length ? ` (${item.failures.join(", ")})` : ""}. Prices still use the last good snapshot.`),
-    ...(sync?.errors || []).map((error) => `Sync error: ${error}`),
-  ];
+  const alerts = boardAlerts(board);
   const openCount = grouped.ready.length + grouped.facts.length;
   const pill = alerts.length ? ["alert", "Needs attention"] : openCount ? ["warn", `${openCount} waiting on you`] : ["ok", "Nothing waiting"];
   const unpricedAll = monitor ? monitor.withoutPage : [];
@@ -1339,7 +1369,7 @@ ${BOARD_STYLE}
   <div class="intro">
     <div id="board-stale" class="status alert" hidden></div>
     ${alerts.map((alert) => `<div class="status alert">${esc(alert)}</div>`).join("")}
-    <p class="eyebrow">QPC · RFQ pricing</p>
+    <p class="eyebrow">QPC · RFQ pricing${home ? ` · <a href="${esc(home)}">Back to the lists</a>` : ""}</p>
     <h1 class="summary">${summary}</h1>
     ${claudeRunLine(claude)}
     <div class="sortbar" role="group" aria-label="Sort the cards"><span>Sort</span><button type="button" data-sort="urgent" aria-pressed="true">Most urgent</button><button type="button" data-sort="newest" aria-pressed="false">Newest first</button><button type="button" data-sort="oldest" aria-pressed="false">Oldest first</button><button type="button" data-sort="confident" aria-pressed="false">Most confident</button><button type="button" data-sort="unsure" aria-pressed="false">Least confident</button><button type="button" data-sort="value" aria-pressed="false">Highest value</button></div>
@@ -1372,11 +1402,7 @@ ${BOARD_STYLE}
     ${board.history.length ? `<details class="fold" id="history"><summary>${ICON.chevron}<h3 id="history-title">History <small>${board.history.length}</small></h3></summary>${historyTable(board.history)}</details>` : ""}
   </section>
 
-  <footer class="fresh">${badge ? `<img class="badge" src="${badge}" alt="" width="20" height="20">` : ""}<span>
-    ${monitor ? `<span class="${monitor.stale ? "stale" : ""}">Mail checked ${when(monitor.cutoff)} (Codex mail monitor)</span>${claude?.cutoff ? ` · <span class="${claude.stale ? "stale" : ""}">${when(claude.cutoff)} (Claude mail check)</span>` : ""}${monitor.report ? ` · <a href="${esc(monitor.report)}">latest check</a>` : ""} · ` : ""}${sync ? `synced ${when(sync.at)}${sync.imports.length ? ` (imported ${sync.imports.map((item) => `${esc(item.fileName)} ${esc(item.outcome)}`).join(", ")})` : ""}` : "no sync has run yet"}
-${board.chasing ? ` · front desk chat read ${when(board.chasing.readAt)}` : ""}${board.codeVersion ? ` · board code ${esc(board.codeVersion)}` : ""}
-    <br>Private working file · keep inside QPC</span>
-  </footer>
+  ${freshFooter(board, badge)}
 </main>
 <div class="toast" role="status" aria-live="polite">${ICON.check}<span>Copied to clipboard</span></div>
 <script>
@@ -1431,7 +1457,7 @@ ${pageScript(board, { sinkDone: false })}
 </html>`;
 }
 
-const BOARD_STYLE = `
+export const BOARD_STYLE = `
 /* Board tokens. Brand gold marks a price ready for a yes (graphics use --gold;
    text uses --gold-text, darker on light and brighter on dark). Attention is
    orange, set apart from the gold so each colour keeps one meaning. */
@@ -1564,10 +1590,10 @@ table.queue td.status-cell { min-width:220px; }
 // (config.pagesMirror). Files are copied only when changed, so the sync client
 // sees no churn, and superseded page versions are removed from the copy only;
 // the originals and their records stay in outputsDir.
-const MIRRORED = /^(CLAUDE-DECISIONS-OPEN\.html|CLAUDE-DECISIONS-SENT\.html|CLAUDE-DECISION-.+\.html|RFQ-CHECK-.+\.md)$/;
+const MIRRORED = /^(CLAUDE-DECISIONS-OPEN\.html|CLAUDE-DECISIONS-SENT\.html|CLAUDE-DECISIONS-CARDS\.html|CLAUDE-DECISION-.+\.html|RFQ-CHECK-.+\.md)$/;
 export function mirrorPages({ outputsDir, mirrorDir, board }) {
   fs.mkdirSync(mirrorDir, { recursive: true });
-  const keep = new Set([BOARD_FILE, SENT_FILE, ...board.cases.map((kase) => kase.page), board.monitor?.report].filter(Boolean));
+  const keep = new Set([BOARD_FILE, SENT_FILE, CARDS_FILE, ...board.cases.map((kase) => kase.page), board.monitor?.report].filter(Boolean));
   const copied = [];
   for (const name of keep) {
     const from = path.join(outputsDir, name);
@@ -1595,12 +1621,14 @@ export function readBrandBadge(badgePath) {
 
 // Every board input passes straight through, so a setting added to boardInputs
 // reaches the written board without being listed here too.
-export function writeBoard({ brandBadgePath = null, ...inputs }) {
+export function writeBoard({ brandBadgePath = null, approvers = [], ...inputs }) {
   const file = path.join(inputs.outputsDir, BOARD_FILE);
   const board = buildBoard(inputs);
   board.codeVersion = codeVersion();
   const badge = readBrandBadge(brandBadgePath);
-  fs.writeFileSync(file, renderBoard(board, { badge }));
+  // The lists are the board; the card layout is written beside them.
+  fs.writeFileSync(file, renderLanes(board, { badge, outputsDir: inputs.outputsDir, approvers }));
+  fs.writeFileSync(path.join(inputs.outputsDir, CARDS_FILE), renderBoard(board, { badge, home: BOARD_FILE }));
   fs.writeFileSync(path.join(inputs.outputsDir, SENT_FILE), renderSentPage(board, { badge }));
   return { file, board };
 }
@@ -1608,7 +1636,7 @@ export function writeBoard({ brandBadgePath = null, ...inputs }) {
 // The one place the private config becomes the board's inputs, for every
 // command that writes it.
 export function boardInputs(config) {
-  return { outputsDir: config.outputsDir, monitorStatePath: config.monitorState, storeDir: config.storeDir, trackerPath: config.trackerFile || null, mailCachePath: config.rfqMailCache || null, brandBadgePath: config.brandBadge || null, quotePrepChatPath: config.quotePrepChat || null, claudeMailPath: config.claudeMail || null, evidenceDir: config.evidenceDir || null, sharedMailbox: config.sharedMailbox || null, mailboxIdPrefixes: config.mailboxIdPrefixes || null, org: config.org || null, triagePath: config.triageFile || null, refreshSchedule: config.refreshSchedule || null, monitorRetiredAt: config.monitorRetiredAt || null, recheckPath: config.recheckFile || null, sentOnBoardDays: config.sentOnBoardDays ?? null };
+  return { outputsDir: config.outputsDir, monitorStatePath: config.monitorState, storeDir: config.storeDir, trackerPath: config.trackerFile || null, mailCachePath: config.rfqMailCache || null, brandBadgePath: config.brandBadge || null, approvers: config.approvers || [], quotePrepChatPath: config.quotePrepChat || null, claudeMailPath: config.claudeMail || null, evidenceDir: config.evidenceDir || null, sharedMailbox: config.sharedMailbox || null, mailboxIdPrefixes: config.mailboxIdPrefixes || null, org: config.org || null, triagePath: config.triageFile || null, refreshSchedule: config.refreshSchedule || null, monitorRetiredAt: config.monitorRetiredAt || null, recheckPath: config.recheckFile || null, sentOnBoardDays: config.sentOnBoardDays ?? null };
 }
 
 // The commit the board was built from, marked when the working tree has

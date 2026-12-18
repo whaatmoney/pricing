@@ -194,6 +194,17 @@ test("one thread keeps one row whatever reply and external tags its subjects car
   assert.deepEqual(rows.map((row) => row.id), ["2"]);
 });
 
+test("a reply label is kept on an ack, refused when it is not a known one, and left off anything else", () => {
+  const ack = { id: "<r@b>", at: "2026-09-30T09:48:02-07:00", kind: "ack", customerDomain: "orbit.example", from: "pat@shop.example", to: ["buyer@orbit.example"], subject: "RE: RFQ 1", partNumbers: [], rfqNumbers: [], link: OWA("AAMk+2") };
+  assert.equal(normalizeEvent({ ...ack, reply: "asked" }).event.reply, "asked");
+  assert.deepEqual(normalizeEvent({ ...ack, reply: "asked" }).problems, []);
+  assert.equal("reply" in normalizeEvent(ack).event, false, "an ack saved without a label is stored as before");
+  assert.match(normalizeEvent({ ...ack, reply: "in progress" }).problems.join("\n"), /reply must be one of receipt, asked, working, unread, other/);
+  const asking = normalizeEvent({ ...ack, kind: "followup", from: "buyer@orbit.example", to: [], reply: "asked" });
+  assert.equal("reply" in asking.event, false);
+  assert.equal(asking.warnings.length, 1);
+});
+
 test("the save checks catch the shapes that silently break matching", () => {
   const good = { id: "<a@b>", at: "2026-09-30T09:48:02-07:00", kind: "followup", customerDomain: "Orbit.Example", from: "Buyer@orbit.example", to: [], subject: "RE: RFQ 1", partNumbers: [], rfqNumbers: ["RFQ-1"], link: OWA("AAMk+1") };
   const ok = normalizeEvent(good);
