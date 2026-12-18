@@ -1,4 +1,5 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
+import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -20,7 +21,7 @@ const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const whole = new Intl.NumberFormat("en-US");
 
-const COLUMN_DEFAULTS = { date: 112, wo: 96, customer: 168, part: 84, description: 300, price: 108, process: 220, router: 300, special: 240, endUser: 130 };
+const COLUMN_DEFAULTS = { date: 112, wo: 96, customer: 168, part: 84, description: 300, surfaceArea: 112, price: 108, process: 220, router: 300, special: 240, endUser: 130 };
 const COLUMN_LIMITS = { min: 64, max: 900 };
 const MIN_VISIBLE_COLUMNS = 2;
 const COLUMNS_KEY = "qpc-pm-columns";
@@ -39,6 +40,8 @@ const state = {
   vivaDept: null,
   chart: null,
   current: null,
+  // The lab's surface-area log, when the hosted copy carries one: { index, asOf }.
+  surfaceArea: null,
   layout: { paneWidth: null, workspaceHeight: null, chartHeight: null },
   columns: { widths: { ...COLUMN_DEFAULTS }, hidden: [] },
   density: "comfortable",
@@ -46,7 +49,7 @@ const state = {
 
 const columns = [
   ["date", "Received"], ["wo", "WO"], ["customer", "Customer"],
-  ["part", "Part ID"], ["description", "Line description"], ["price", "Unit price"],
+  ["part", "Part ID"], ["description", "Line description"], ["surfaceArea", "SA per piece"], ["price", "Unit price"],
   ["process", "Process"], ["router", "Router forms"],
   ["special", "Special instructions"], ["endUser", "End user"],
 ];
@@ -209,6 +212,13 @@ async function loadFile(file) {
 }
 
 function showDataset(dataset, source) {
+  if (state.surfaceArea) {
+    state.surfaceArea = null;
+    // The column goes with the log; a sort on it goes back to newest first.
+    if (state.sort.field === "surfaceArea") state.sort = { field: "date", direction: -1 };
+    renderColumnMenu();
+    buildTableHead();
+  }
   state.records = dataset.records;
   state.quality = dataset.quality;
   state.file = { name: source.name };
@@ -250,11 +260,44 @@ async function loadHosted() {
       `${whole.format(state.records.length)} accepted lines`,
     ].join(" · "), stale ? "warning" : "success");
     showToast(`Loaded the ${formatDate(info.exportDate)} export: ${whole.format(state.records.length)} line items.`, stale ? "" : "success");
+    loadSurfaceArea(info.surfaceArea);
   } catch (error) {
     console.error(error);
     showToast(error?.message || "The hosted export could not be read. Choose the file instead.", "error");
   } finally {
     setLoading(false);
+  }
+}
+
+// The lab's surface-area log rides beside the export when the hosted copy has one. It is an
+// extra: if it is missing or unreadable the page works as before, without the surface-area parts.
+async function loadSurfaceArea(info) {
+  if (!/^[\w.-]+$/.test(info?.file || "")) return;
+  const records = state.records;
+  try {
+    const response = await fetch(`./data/${info.file}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const file = JSON.parse(await readMaybeGzip(await response.arrayBuffer()));
+    if (file.unit !== "ft2" || file.per !== "piece" || !Array.isArray(file.entries)) throw new Error("not a surface-area file this page knows");
+    // A file the person picked while this was downloading has no surface-area log.
+    if (state.records !== records) return;
+    const index = buildSurfaceAreaIndex(file.entries, records);
+    // What the table shows: a value where the line names one part with one agreed value, else a
+    // count. surfaceArea is only the sort position; a count sorts by its newest logged value.
+    for (const record of records) {
+      const found = surfaceAreaFor(record, index);
+      const summary = surfaceAreaSummary(found);
+      record.surfaceArea = summary.value ?? found.parts[0]?.lead.sa ?? null;
+      record.surfaceAreaValue = summary.value;
+      record.surfaceAreaText = summary.text;
+      record.surfaceAreaDiffer = summary.differ;
+    }
+    state.surfaceArea = { index, asOf: isoDate(file.asOf) || isoDate(info.asOf) };
+    renderColumnMenu();
+    buildTableHead();
+    renderTable();
+  } catch (error) {
+    console.warn("Surface area was not loaded:", error);
   }
 }
 
@@ -432,7 +475,7 @@ function sortFiltered() {
   state.filtered.sort((a, b) => {
     let left = field === "partNumbers" ? a.partNumbers[0] || "" : a[field] ?? "";
     let right = field === "partNumbers" ? b.partNumbers[0] || "" : b[field] ?? "";
-    if (field === "price") {
+    if (field === "price" || field === "surfaceArea") {
       left = Number.isFinite(left) ? left : -Infinity;
       right = Number.isFinite(right) ? right : -Infinity;
     }
@@ -943,8 +986,19 @@ function clearCanvas(canvas) {
   $("chartNote").textContent = "No dated prices in this scope.";
 }
 
+// The surface-area column exists only while a surface-area log is loaded.
+function activeColumns() {
+  return columns.filter(([field]) => field !== "surfaceArea" || state.surfaceArea);
+}
+
 function visibleColumns() {
-  return columns.filter(([field]) => !state.columns.hidden.includes(field));
+  return activeColumns().filter(([field]) => !state.columns.hidden.includes(field));
+}
+
+// The surface-area column comes and goes with the log, so it never counts toward the columns
+// that must stay: the saved choice reads the same before the log loads and after.
+function stayingColumnCount() {
+  return visibleColumns().filter(([field]) => field !== "surfaceArea").length;
 }
 
 function buildTableHead() {
@@ -1039,7 +1093,7 @@ function initColumns() {
     if (saved.widths) columns.forEach(([field]) => { if (Number.isFinite(saved.widths[field])) state.columns.widths[field] = saved.widths[field]; });
     if (Array.isArray(saved.hidden)) state.columns.hidden = saved.hidden.filter((field) => columns.some(([key]) => key === field));
   } catch { /* Column memory is optional. */ }
-  if (columns.length - state.columns.hidden.length < MIN_VISIBLE_COLUMNS) state.columns.hidden = [];
+  if (stayingColumnCount() < MIN_VISIBLE_COLUMNS) state.columns.hidden = [];
   renderColumnMenu();
   $("columnsBtn").addEventListener("click", () => toggleColumnMenu());
   document.addEventListener("click", (event) => {
@@ -1062,15 +1116,16 @@ function toggleColumnMenu(open = $("columnsPop").hidden) {
 
 function renderColumnMenu() {
   const list = $("columnsList");
-  const visibleCount = columns.length - state.columns.hidden.length;
-  list.replaceChildren(...columns.map(([field, label]) => {
+  const active = activeColumns();
+  const visibleCount = visibleColumns().length;
+  list.replaceChildren(...active.map(([field, label]) => {
     const visible = !state.columns.hidden.includes(field);
     const item = document.createElement("button");
     item.type = "button";
     item.className = `toggle-chip column-toggle${visible ? " active" : ""}`;
     item.setAttribute("role", "menuitemcheckbox");
     item.setAttribute("aria-checked", String(visible));
-    item.disabled = visible && visibleCount <= MIN_VISIBLE_COLUMNS;
+    item.disabled = visible && field !== "surfaceArea" && stayingColumnCount() <= MIN_VISIBLE_COLUMNS;
     const text = document.createElement("span"); text.textContent = label;
     item.append(text);
     item.addEventListener("click", () => {
@@ -1084,8 +1139,8 @@ function renderColumnMenu() {
     });
     return item;
   }));
-  const hiddenCount = state.columns.hidden.length;
-  $("columnsBtn").querySelector("span").textContent = hiddenCount ? `Columns · ${visibleCount} of ${columns.length}` : "Columns";
+  const hiddenCount = active.length - visibleCount;
+  $("columnsBtn").querySelector("span").textContent = hiddenCount ? `Columns · ${visibleCount} of ${active.length}` : "Columns";
   $("columnsReset").disabled = !hiddenCount && columns.every(([field]) => state.columns.widths[field] === COLUMN_DEFAULTS[field]);
 }
 
@@ -1165,6 +1220,11 @@ function renderTable() {
       let value = record[field];
       if (field === "price") { td.classList.add("number"); if (!(record.price > 0)) td.classList.add("is-zero"); value = formatMoney(value); }
       if (field === "date") value = formatDate(value);
+      if (field === "surfaceArea") {
+        td.classList.add("number");
+        value = record.surfaceAreaText || "";
+        if (record.surfaceAreaDiffer) { td.classList.add("is-differ"); td.title = "The logged values for a part number on this line differ. Select the line to see each one."; }
+      }
       if (field === "router") {
         td.classList.add("source-text");
         const chips = renderRouterChips(value, true);
@@ -1224,7 +1284,8 @@ function renderRecordPane(record) {
     ["End User", record.endUser],
   ];
   const lookup = renderRecordLookup(record);
-  const sections = fields.map(([label, value]) => {
+  const surfaceArea = renderRecordSurfaceArea(record);
+  const sections = fields.flatMap(([label, value]) => {
     const section = document.createElement("section");
     section.className = "record-field";
     const heading = document.createElement("strong"); heading.textContent = label;
@@ -1237,9 +1298,58 @@ function renderRecordPane(record) {
       const content = document.createElement("p"); content.textContent = value || "—";
       section.append(content);
     }
-    return section;
+    return label === "Line Description" && surfaceArea ? [section, surfaceArea] : [section];
   });
   $("recordPaneFields").replaceChildren(...(lookup ? [lookup, ...sections] : sections));
+}
+
+// One logged value in words: where it came from, so the lab can judge it before reuse.
+function surfaceAreaSource(entry, record) {
+  const sameWo = String(entry.wo).toUpperCase() === String(record.wo || "").toUpperCase();
+  return [
+    sameWo ? "This work order" : `WO ${entry.wo}`,
+    entry.line != null ? `line ${entry.line}` : "",
+    formatDate(entry.date),
+    entry.postedBy ? `posted by ${entry.postedBy}` : "",
+    entry.review,
+  ].filter(Boolean).join(" · ");
+}
+
+// The surface area on file for this line's part number, newest first, then anything else the lab
+// logged on the same work order. Absent when no surface-area log is loaded.
+function renderRecordSurfaceArea(record) {
+  if (!state.surfaceArea) return null;
+  const { parts, workOrder } = surfaceAreaFor(record, state.surfaceArea.index);
+  const section = document.createElement("section");
+  section.className = "record-field record-sa";
+  const heading = document.createElement("strong"); heading.textContent = "Surface area";
+  section.append(heading);
+  const line = (className, text) => { const p = document.createElement("p"); p.className = className; p.textContent = text; section.append(p); return p; };
+
+  // One agreed value leads as the number to reuse. Values that differ are all listed, none picked.
+  for (const part of parts) {
+    if (parts.length > 1 || record.partNumbers.length > 1) line("record-sa-sub", `P/N ${part.partNumber}`);
+    if (part.differ) {
+      line("record-sa-differ", `${part.values.length} different values are on file for this part number, so none is picked. Each is listed with where it came from.`);
+      for (const entry of part.entries) line("record-sa-row", `${formatSurfaceArea(entry.sa)} · ${surfaceAreaSource(entry, record)}`);
+      continue;
+    }
+    line("record-sa-value", `${formatSurfaceArea(part.lead.sa)} per piece`);
+    line("record-sa-source", surfaceAreaSource(part.lead, record));
+    if (part.lead.dimensions) line("record-sa-note", part.lead.dimensions);
+    if (part.lead.notes) line("record-sa-note", part.lead.notes);
+    if (part.entries.length > 1) {
+      line("record-sa-sub", "Also on file");
+      for (const entry of part.entries.slice(1)) line("record-sa-row", `${formatSurfaceArea(entry.sa)} · ${surfaceAreaSource(entry, record)}`);
+    }
+  }
+  if (!parts.length) line("record-sa-none", record.partNumbers.length ? "None on file for this part number." : "None on file. This line has no labeled part number to match.");
+  if (workOrder.length) {
+    line("record-sa-sub", parts.length ? "Other lines logged on this work order" : "Logged on this work order");
+    for (const entry of workOrder) line("record-sa-row", `Line ${entry.line ?? "—"} · ${entry.pn} · ${formatSurfaceArea(entry.sa)}`);
+  }
+  line("record-sa-foot", `From the lab's logs${state.surfaceArea.asOf ? ` through ${formatDate(state.surfaceArea.asOf)}` : ""}. A reference: the lab confirms each value before it is used.`);
+  return section;
 }
 
 function vivaGroup(key) {
@@ -1476,6 +1586,7 @@ function exportCsv() {
   if (!state.filtered.length) return showToast("There are no filtered rows to export.", "error");
   const header = ["RECEIVED", "WO", "CUSTOMER", "PART ID", "LINE DESCRIPTION", "UNIT PRICE", "PROCESS", "ROUTER FORMS", "SPECIAL INSTRUCTIONS", "END USER"];
   const rows = state.filtered.map((record) => [record.date, record.wo, record.customer, record.part, record.description, record.price ?? "", record.process, record.router, record.special, record.endUser]);
+  if (state.surfaceArea) { header.push("SA PER PIECE (FT2)"); rows.forEach((row, index) => { const record = state.filtered[index]; row.push(record.surfaceAreaValue ?? record.surfaceAreaText ?? ""); }); }
   const csv = [header, ...rows].map((row) => row.map((cell, index) => csvCell(cell, index === 5)).join(",")).join("\r\n");
   const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
   const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `qpc_part_memory_${new Date().toISOString().slice(0, 10)}.csv`; link.click();

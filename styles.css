@@ -462,6 +462,17 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 .record-field strong { display: block; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .record-field p { margin: 5px 0 0; color: var(--ink); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
 .record-field .router-steps { margin-top: var(--s2); }
+.record-sa .record-sa-value { margin-top: 6px; font-size: 19px; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.record-sa .record-sa-source { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.record-sa .record-sa-differ { margin-top: var(--s2); padding: var(--s2) var(--s3); color: var(--warning); background: var(--warning-soft); border-radius: var(--radius-sm); font-size: 12.5px; }
+:root[data-theme="dark"] .record-sa .record-sa-differ { color: var(--gold-ink); background: var(--gold-soft); }
+.record-sa .record-sa-note { margin-top: var(--s2); font-size: 12.5px; }
+.record-sa .record-sa-sub { margin-top: var(--s3); color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.record-sa .record-sa-row { margin-top: 3px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.record-sa .record-sa-none { color: var(--muted); }
+.record-sa .record-sa-foot { margin-top: var(--s3); color: var(--muted); font-size: 11.5px; }
+.history-table td.is-differ { color: var(--warning); }
+:root[data-theme="dark"] .history-table td.is-differ { color: var(--gold-ink); }
 .record-lookup { display: grid; gap: var(--s3); padding: var(--s4); margin: var(--s3) 0 var(--s2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 :root[data-theme="dark"] .record-lookup { background: var(--surface-subtle); }
 .record-lookup-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s2); }
