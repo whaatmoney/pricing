@@ -215,9 +215,18 @@ export function notesByTopic(facts) {
 }
 
 // The same words filed twice in the ledger are one note to the person reading.
+// The same words filed twice show once. Where one of the copies is a requirement, that copy is
+// the one kept, in the place of the first, so a requirement is never lost to its duplicate.
 function distinct(facts) {
-  const seen = new Set();
-  return facts.filter((fact) => { const key = fact.text.toLowerCase().replace(/\s+/g, " "); if (seen.has(key)) return false; seen.add(key); return true; });
+  const seen = new Map();
+  const kept = [];
+  for (const fact of facts) {
+    const key = fact.text.toLowerCase().replace(/\s+/g, " ");
+    if (!seen.has(key)) { seen.set(key, kept.length); kept.push(fact); continue; }
+    const at = seen.get(key);
+    if (fact.kind === "requirement" && kept[at].kind !== "requirement") kept[at] = fact;
+  }
+  return kept;
 }
 
 function grouped(facts) {
@@ -249,7 +258,7 @@ export function customerNotesFor(record, index) {
     // An unconfirmed match is shown for the line's own customer, where the page says so beside
     // it. For an end user there is no room to say it, so only a settled name joins.
     if (hit && hit.confirmed && hit.customer !== own?.customer) {
-      const facts = distinct(hit.customer.facts).filter((fact) => fact.kind === "requirement");
+      const facts = distinct(hit.customer.facts.filter((fact) => fact.kind === "requirement"));
       if (facts.length) endUser = { name: hit.customer.name, facts };
     }
   }

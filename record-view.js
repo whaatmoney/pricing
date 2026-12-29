@@ -17,14 +17,21 @@ export function isFeeItemLine(record) {
 // A line can carry the customer's own work order reference beside its part number, labeled
 // "WO REF" on the traveler. It identifies the part, but it is not a second part number: it has
 // no history of its own and no surface area. These are the entries of a line's part numbers
-// that are such a reference.
-const WO_REF_RE = /\bWO\s*REF\b\s*[:#]?[ \t]*([^\n]*)/gi;
-export function workOrderRefs(record) {
-  const named = [...String(record?.description ?? "").matchAll(WO_REF_RE)].map((match) => partKey(match[1])).filter(Boolean);
-  if (!named.length) return [];
-  return (record?.partNumbers || []).filter((partNumber) => {
+// that are such a reference. `extract` is the reader that produced the part numbers
+// (extractPartNumbers in core.js), so a reference is cut where that reader cut it.
+const WO_REF_AT = /\bWO\s*REF\b[^\n\r]*/gi;
+export function workOrderRefs(record, extract) {
+  const description = String(record?.description ?? "");
+  const partNumbers = record?.partNumbers || [];
+  if (typeof extract !== "function" || !partNumbers.length) return [];
+  const segments = description.match(WO_REF_AT) || [];
+  if (!segments.length) return [];
+  const named = new Set(segments.flatMap((segment) => extract(segment)).map(partKey));
+  // A value the description also gives under another label is a part number in its own right.
+  const elsewhere = new Set(extract(description.replace(WO_REF_AT, "")).map(partKey));
+  return partNumbers.filter((partNumber) => {
     const key = partKey(partNumber);
-    return Boolean(key) && named.includes(key);
+    return Boolean(key) && named.has(key) && !elsewhere.has(key);
   });
 }
 

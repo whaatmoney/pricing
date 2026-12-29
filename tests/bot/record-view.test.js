@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { extractPartNumbers } from "../../core.js";
 import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
@@ -254,15 +255,27 @@ test("the parts a set of lines names are counted once each, whatever their case"
 });
 
 test("a customer's WO REF on a line is a reference, not a second part number", () => {
-  const line = { description: "P/N: ZZ-1000-01 REV. A\nTUBE, TEST LINE\nWO REF: 9900001/T1 OP# 20\nOXYGEN CLEAN", partNumbers: ["ZZ-1000-01", "9900001/T1 OP# 20"] };
-  assert.deepEqual(workOrderRefs(line), ["9900001/T1 OP# 20"]);
-  // Spelled without the space, and in lower case.
-  assert.deepEqual(workOrderRefs({ description: "P/N: ZZ-1000-02\nworef: 9900002/t1 op#70", partNumbers: ["ZZ-1000-02", "9900002/T1 OP#70"] }), ["9900002/T1 OP#70"]);
-  // A second labeled part number stays a part number, and so does one that only starts like the reference.
-  assert.deepEqual(workOrderRefs({ description: "P/N: ZZ-1000-03\nP/N: ZZ-1000-04", partNumbers: ["ZZ-1000-03", "ZZ-1000-04"] }), []);
-  assert.deepEqual(workOrderRefs({ description: "P/N: 9900003\nWO REF: 9900003/T1 OP# 20", partNumbers: ["9900003", "9900003/T1 OP# 20"] }), ["9900003/T1 OP# 20"]);
-  // An empty reference, or a line with none, gives nothing.
-  assert.deepEqual(workOrderRefs({ description: "P/N: ZZ-1000-05\nWO REF:", partNumbers: ["ZZ-1000-05"] }), []);
-  assert.deepEqual(workOrderRefs({ description: "", partNumbers: [] }), []);
-  assert.deepEqual(workOrderRefs(null), []);
+  // Each line's part numbers come from the reader the page uses, as they do in the export.
+  const read = (description) => ({ description, partNumbers: extractPartNumbers(description) });
+  const refs = (description) => workOrderRefs(read(description), extractPartNumbers);
+  const line = read("P/N: ZZ-1000-01 REV. A\nTUBE, TEST LINE\nWO REF: 9900001/T1 OP# 20\nOXYGEN CLEAN");
+  assert.deepEqual(line.partNumbers, ["ZZ-1000-01", "9900001/T1 OP# 20"]);
+  assert.deepEqual(workOrderRefs(line, extractPartNumbers), ["9900001/T1 OP# 20"]);
+  // The reference is cut where the reader cut it: at a parenthesis, and with runs of spaces closed up.
+  assert.deepEqual(refs("P/N: ZZ-1000-02\nWO REF: 9900002 (traveler)"), ["9900002"]);
+  assert.deepEqual(refs("P/N: ZZ-1000-03\nWO REF:   9900003/T1   OP#  70"), ["9900003/T1 OP# 70"]);
+  // A second labeled part number stays a part number, and so does one the reference only starts like.
+  assert.deepEqual(refs("P/N: ZZ-1000-04\nP/N: ZZ-1000-05"), []);
+  assert.deepEqual(refs("P/N: 9900006\nWO REF: 9900006/T1 OP# 20"), ["9900006/T1 OP# 20"]);
+  // A value that is also given as the part number is the part number.
+  assert.deepEqual(refs("P/N: 9900007\nWO REF: 9900007"), []);
+  // A fee line that carries only a reference is left with no part number.
+  const fee = read("Holiday Expedite\nWO REF: 9900008");
+  assert.deepEqual(workOrderRefs(fee, extractPartNumbers), fee.partNumbers);
+  assert.equal(fee.partNumbers.length, 1);
+  // An empty reference, a line with none, or no reader gives nothing.
+  assert.deepEqual(refs("P/N: ZZ-1000-09\nWO REF:"), []);
+  assert.deepEqual(refs(""), []);
+  assert.deepEqual(workOrderRefs(null, extractPartNumbers), []);
+  assert.deepEqual(workOrderRefs(line), []);
 });

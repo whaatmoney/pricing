@@ -1,7 +1,7 @@
-import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
+import { buildDataset, calculateStats, csvCell, exportAgeDays, extractPartNumbers, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
 import { buildCustomerNotesIndex, customerNotesFor, notesByTopic } from "./customer-notes.js?v=20261228f";
-import { buildPartIndex, foldText, isFeeItemLine, listPreviews, partCount, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
+import { buildPartIndex, foldText, isFeeItemLine, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -298,14 +298,15 @@ function showDataset(dataset, source) {
     buildTableHead();
   }
   // A line under a fee item that names no part is a charge too, however it is worded.
-  for (const record of dataset.records) if (!record.isCharge && isFeeItemLine(record)) record.isCharge = true;
   // The customer's work order reference identifies the part on the traveler, but it is not a
   // second part number. It is kept on the line under its own name, out of the part numbers.
+  // This comes first: a fee line that carries only a reference names no part.
   for (const record of dataset.records) {
     if (record.refs) continue;
-    record.refs = workOrderRefs(record);
+    record.refs = workOrderRefs(record, extractPartNumbers);
     if (record.refs.length) record.partNumbers = record.partNumbers.filter((partNumber) => !record.refs.includes(partNumber));
   }
+  for (const record of dataset.records) if (!record.isCharge && isFeeItemLine(record)) record.isCharge = true;
   state.records = dataset.records;
   // Fee and charge lines are not visits of the part, so they stay out of its history.
   state.partIndex = buildPartIndex(dataset.records.filter((record) => !record.isCharge));
@@ -757,12 +758,18 @@ function renderAnalysis() {
   const scoped = hasComparableScope();
   // Lines for different parts have no price in common: a median or a range across them describes
   // none of them, so the panel says so instead of offering a number.
-  const parts = scoped && !current && stats.priced > 1 ? partCount(state.filtered.filter((record) => record.price > 0)) : 0;
-  const mixed = state.mixedParts = parts > 1 ? parts : 0;
+  // One part is told by its part number, or by its description where none is labeled, the way
+  // singlePartLabel tells it.
+  const mixed = state.mixedParts = scoped && stats.priced > 1 && !singlePartLabel(state.filtered);
   // The list may hold only some of one part's work orders (a work order search, a date filter).
   // Then the panel speaks for the list, and says how much of the part that is.
   const allVisits = current ? partHistory(state.partIndex, current.partNumber).visits.length : 0;
-  const hereVisits = current ? workOrderCount(state.filtered) : 0;
+  // Counted the way the part's own history counts them, so another part's lines in the list
+  // (unpriced, say) are not taken for this part's work orders.
+  const currentKey = current ? partKey(current.partNumber) : "";
+  const hereVisits = current
+    ? partHistory(buildPartIndex(state.filtered.filter((record) => !record.isCharge && record.partNumbers.some((partNumber) => partKey(partNumber) === currentKey))), current.partNumber).visits.length
+    : 0;
   const partial = state.partialPart = current && allVisits > hereVisits ? { all: allVisits, here: hereVisits } : null;
   // With nothing searched the lines are every part and customer: no one price describes them.
   const broad = state.broadPrices = !scoped && stats.priced > 1;
@@ -791,7 +798,7 @@ function renderAnalysis() {
       : current
       ? `${formatMoney(current.price)} ${current.priced === 1 ? "on its one priced line" : current.count === current.priced ? `on all ${whole.format(current.priced)} priced lines` : current.count === 1 ? "on the latest line only" : `on the last ${whole.format(current.count)} priced lines`}`
       : mixed
-      ? `${whole.format(stats.priced)} priced lines across ${whole.format(mixed)} parts · open one part to compare`
+      ? `${whole.format(stats.priced)} priced lines, not all one part · open one part to compare`
       : `Median ${formatMoney(stats.median)} · ${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}`;
   // A median and a middle range say nothing new when every price is the same, and nothing true
   // across different parts.
@@ -846,7 +853,7 @@ function renderRecommendation(stats, current) {
   if (!stats.priced) {
     $("recommendationCopy").textContent = "None of the lines in this list has a price.";
   } else if (mixed) {
-    $("recommendationCopy").textContent = `These ${whole.format(stats.priced)} priced lines are for ${whole.format(mixed)} different parts, so a median or a range across them would describe none of them. Open a line and use “Price history for this part”, or search one part number.`;
+    $("recommendationCopy").textContent = `These ${whole.format(stats.priced)} priced lines are not all for one part, so a median or a range across them would describe none of them. Open a line and use “Price history for this part”, or search one part number.`;
   } else if (partial) {
     const here = partial.here === 1 ? "1" : whole.format(partial.here);
     const price = current.priced === 1
@@ -2354,6 +2361,25 @@ function confirmAction(button, icon, label) {
   }, 1400);
 }
 
+// What the copied summary says about price. It follows the panel: no median or range across
+// lines that are not all one part or across the whole export, and a price that covers only
+// part of a part's history is called the price in this list.
+function priceSummaryLines(stats) {
+  const { current, partialPart: partial } = state;
+  if (!stats.priced) return ["No priced lines in this list."];
+  if (state.mixedParts) return ["No single price: the priced lines are not all for one part."];
+  if (state.broadPrices) return ["No single price: nothing is searched, so the lines are every part and customer."];
+  const held = current ? `last ${current.count} priced line${current.count === 1 ? "" : "s"}, since ${current.from}` : "";
+  return [
+    ...(current && partial ? [`Price in this list: ${formatMoney(current.price)} (${held}). This list holds ${partial.here} of the ${partial.all} work orders for ${current.partNumber}.`] : []),
+    ...(current && !partial ? [`Current price: ${formatMoney(current.price)} (${held})`] : []),
+    `Median: ${formatMoney(stats.median)}`,
+    `Trimmed average: ${formatMoney(stats.trimmedAverage)}`,
+    `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`,
+    `Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`,
+  ];
+}
+
 async function copySummary() {
   const stats = calculateStats(state.filtered);
   const text = [
@@ -2363,11 +2389,7 @@ async function copySummary() {
     `Fee lines: ${$("hideFees").checked ? `${state.hiddenFees} hidden` : "included"}`,
     `Matching lines: ${stats.matches}`,
     `Priced lines: ${stats.priced}`,
-    ...(state.current ? [`Current price: ${formatMoney(state.current.price)} (last ${state.current.count} priced line${state.current.count === 1 ? "" : "s"}, since ${state.current.from})`] : []),
-    `Median: ${formatMoney(stats.median)}`,
-    `Trimmed average: ${formatMoney(stats.trimmedAverage)}`,
-    `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`,
-    `Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`,
+    ...priceSummaryLines(stats),
   ].join("\n");
   try { await navigator.clipboard.writeText(text); confirmAction($("copyBtn"), "check", "Copied"); }
   catch { showToast("Clipboard access was unavailable.", "error"); }

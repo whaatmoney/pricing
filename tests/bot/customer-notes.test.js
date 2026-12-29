@@ -360,3 +360,16 @@ test("every topic a note can land under has a heading and a short name", () => {
   }
   assert.ok(keys.includes("people"));
 });
+
+test("a requirement is never lost to the same words filed under another kind", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Moss Tool", facts: [{ id: 1, kind: "terms", text: "Bag each part." }, { id: 2, kind: "requirement", text: "bag each  part." }, { id: 3, kind: "note", text: "Closed Fridays." }] },
+    { name: "Nova Launch", facts: [{ id: 4, kind: "terms", text: "Cap every port." }, { id: 5, kind: "requirement", text: "Cap every port." }] },
+  ] });
+  const found = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
+  // The customer's own notes: the words show once, as the requirement.
+  assert.equal(found.customer.count, 2);
+  assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => [item.id, item.kind])), [[2, "requirement"], [3, "note"]]);
+  // The end user's requirement is still offered.
+  assert.deepEqual(found.endUser.facts.map((item) => item.id), [5]);
+});
