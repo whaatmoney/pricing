@@ -321,9 +321,9 @@ test("notes are laid out under the steps of a job, each once, and the same words
   assert.deepEqual(notesByTopic([]), []);
   assert.deepEqual(notesByTopic(null), []);
 
-  // The ledger can hold the same words twice, as a term and as a note: the line shows them once.
+  // The ledger can hold the same note twice, as a term and as a note: the line shows it once.
   const index = buildCustomerNotesIndex({ customers: [{ name: "Moss Tool", facts: [
-    { id: 1, kind: "terms", text: "Closed every Friday." }, { id: 2, kind: "note", text: "closed  every friday." }, { id: 3, kind: "requirement", text: "Bag each part." },
+    { id: 1, kind: "terms", text: "Closed every Friday." }, { id: 2, kind: "note", text: "Closed every Friday." }, { id: 3, kind: "requirement", text: "Bag each part." },
   ] }, { name: "Nova Launch", facts: [{ id: 4, kind: "requirement", text: "Bag each part." }, { id: 5, kind: "requirement", text: "Bag each part." }] }] });
   const moss = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
   assert.equal(moss.customer.count, 2);
@@ -363,7 +363,7 @@ test("every topic a note can land under has a heading and a short name", () => {
 
 test("a requirement is never lost to the same words filed under another kind", () => {
   const index = buildCustomerNotesIndex({ customers: [
-    { name: "Moss Tool", facts: [{ id: 1, kind: "terms", text: "Bag each part." }, { id: 2, kind: "requirement", text: "bag each  part." }, { id: 3, kind: "note", text: "Closed Fridays." }] },
+    { name: "Moss Tool", facts: [{ id: 1, kind: "terms", text: "Bag each part." }, { id: 2, kind: "requirement", text: "Bag each part." }, { id: 3, kind: "note", text: "Closed Fridays." }] },
     { name: "Nova Launch", facts: [{ id: 4, kind: "terms", text: "Cap every port." }, { id: 5, kind: "requirement", text: "Cap every port." }] },
   ] });
   const found = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
@@ -372,4 +372,17 @@ test("a requirement is never lost to the same words filed under another kind", (
   assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => [item.id, item.kind])), [[2, "requirement"], [3, "note"]]);
   // The end user's requirement is still offered.
   assert.deepEqual(found.endUser.facts.map((item) => item.id), [5]);
+});
+
+test("notes that differ in case, spacing or a unit are different notes", () => {
+  // A note is a quality record: only an exact copy is a duplicate.
+  const texts = ['Print "abc" on every label.', 'Print "ABC" on every label.', "Bake at 5 mT for one hour.", "Bake at 5 MT for one hour.", "Tag  each lot.", "Tag each lot.", "Tag each lot."];
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Moss Tool", facts: texts.map((text, at) => ({ id: at + 1, kind: "requirement", text })) },
+    { name: "Nova Launch", facts: texts.map((text, at) => ({ id: at + 11, kind: "requirement", text })) },
+  ] });
+  const found = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
+  assert.equal(found.customer.count, 6);
+  assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => item.id)).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(found.endUser.facts.map((item) => item.id), [11, 12, 13, 14, 15, 16]);
 });

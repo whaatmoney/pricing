@@ -214,14 +214,15 @@ export function notesByTopic(facts) {
   })).filter((topic) => topic.facts.length);
 }
 
-// The same words filed twice in the ledger are one note to the person reading.
-// The same words filed twice show once. Where one of the copies is a requirement, that copy is
-// the one kept, in the place of the first, so a requirement is never lost to its duplicate.
+// The same note filed twice in the ledger shows once. Only an exact copy counts: a note is a
+// quality record, and a difference of case or spacing can be a difference in what it requires
+// (a label's literal text, a unit). Where one of the copies is a requirement, that copy is the
+// one kept, in the place of the first, so a requirement is never lost to its duplicate.
 function distinct(facts) {
   const seen = new Map();
   const kept = [];
   for (const fact of facts) {
-    const key = fact.text.toLowerCase().replace(/\s+/g, " ");
+    const key = String(fact.text);
     if (!seen.has(key)) { seen.set(key, kept.length); kept.push(fact); continue; }
     const at = seen.get(key);
     if (fact.kind === "requirement" && kept[at].kind !== "requirement") kept[at] = fact;

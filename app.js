@@ -1,7 +1,7 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, extractPartNumbers, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
 import { buildCustomerNotesIndex, customerNotesFor, notesByTopic } from "./customer-notes.js?v=20261228f";
-import { buildPartIndex, foldText, isFeeItemLine, listPreviews, partHistory, partLines, priceHeadline, priceScope, pricedPart, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
+import { buildPartIndex, historyScope, foldText, isFeeItemLine, listPreviews, partHistory, partLines, priceHeadline, priceScope, pricedPart, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -152,7 +152,7 @@ function bindEvents() {
   $("qualityClose").addEventListener("click", () => toggleQuality(false));
   $("columnsReset").addEventListener("click", resetColumns);
   $("advancedFiltersToggle").addEventListener("click", toggleAdvancedFilters);
-  $("partHistoryBtn").addEventListener("click", () => { if (state.pricePart?.labeled) openPriceHistory(state.pricePart.partNumber, state.selectedRow); });
+  $("partHistoryBtn").addEventListener("click", () => { if (state.priceView?.scopeTo) openPriceHistory(state.priceView.scopeTo, state.selectedRow); });
   $("pricingAnalysis").addEventListener("toggle", () => {
     // The bar sits at the foot of the screen, so what it opens is brought into view.
     const panel = $("pricingAnalysis");
@@ -780,6 +780,8 @@ function renderAnalysis() {
     here: byVisits ? hereVisits : herePriced,
     unit: byVisits ? "work orders" : "priced lines",
     headline: priceHeadline(scope, current, stats),
+    // The search that shows this part's whole history and nothing else, if there is one.
+    scopeTo: historyScope(state.partIndex, part),
   };
   const headline = view.headline;
   const figure = !headline ? "" : headline.low === headline.high ? formatMoney(headline.low) : `${formatMoney(headline.low)} – ${formatMoney(headline.high)}`;
@@ -812,8 +814,10 @@ function renderAnalysis() {
   // One priced line is said once, in the sentence above; the rows would only repeat it.
   $("sMedian").closest(".stat-rows").hidden = stats.priced <= 1;
   $("scopeTitle").textContent = "These lines are";
-  $("partHistoryBtn").hidden = view.kind !== "partial";
-  $("partHistoryBtn").textContent = view.kind === "partial" ? `See all ${whole.format(view.all)} ${view.unit} for this part` : "";
+  // The button is offered only when it can show exactly what it names.
+  const offerHistory = view.kind === "partial" && Boolean(view.scopeTo);
+  $("partHistoryBtn").hidden = !offerHistory;
+  $("partHistoryBtn").textContent = offerHistory ? `See all ${whole.format(view.all)} ${view.unit} for this part` : "";
   renderRecommendation(stats, current);
   renderChart();
   return stats;
@@ -868,7 +872,9 @@ function renderRecommendation(stats, current) {
       : `Nothing is searched, so these ${lines} are every part and every customer, and no one price describes them. Search a part number to see its prices.`,
     mixed: () => `These ${lines} are not all for one part, so a median or a range across them would describe none of them. Open a line and use “Price history for this part”, or search one part number.`,
     list: () => `These lines carry no labeled part number, so Part Memory cannot tell whether this list holds everything for “${part.label}”. ${priceHere}`,
-    partial: () => `${together}This list holds ${whole.format(view.here)} of the ${whole.format(view.all)} ${view.unit} for ${part.label}. ${priceHere} The rest of its history is one click away.`,
+    partial: () => `${together}This list holds ${whole.format(view.here)} of the ${whole.format(view.all)} ${view.unit} for ${part.label}. ${priceHere} ${view.scopeTo
+      ? "The rest of its history is one click away."
+      : "Each of these part numbers is also on other lines, so no one search shows this combination alone. Search one of them to find the rest among its lines."}`,
     part: () => `${together}${current ? currentPriceCopy(current) : `${part.label}: ${priceHere} With no date, it is not called a current price.`}`,
   }[view.kind]();
 }

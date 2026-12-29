@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { extractPartNumbers } from "../../core.js";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs, partLines, priceHeadline, priceIdentity, pricedPart, priceScope } from "../../record-view.js";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs, historyScope, partLines, priceHeadline, priceIdentity, pricedPart, priceScope } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
 let row = 0;
@@ -323,6 +323,19 @@ test("one part is told by every part number a line names, or by its description"
   assert.deepEqual(rowsOf(pricedPart([{ partNumbers: [], price: 1, description: "Test bracket" }])), []);
   assert.deepEqual(partLines(null, pricedPart([lines[0]])), []);
   assert.deepEqual(partLines(lines, null), []);
+
+  // The history button scopes the list to one part number, so it is offered only where that
+  // scope shows this part's lines and no others.
+  const single = pricedPart([lines[0]]);
+  const kit = pricedPart([lines[1]]);
+  const index = buildPartIndex(lines.filter((line) => !line.isCharge));
+  assert.equal(historyScope(index, single), "ZZ-100");
+  // ZZ-100 is also priced alone, but ZZ-200 is only ever named in the combination.
+  assert.equal(historyScope(index, kit), "ZZ-200");
+  // Once ZZ-200 is on a line of its own too, no part-number scope shows the combination alone.
+  assert.equal(historyScope(buildPartIndex([...lines.filter((line) => !line.isCharge), { sourceRow: 6, partNumbers: ["ZZ-200"], price: 7 }]), kit), "");
+  assert.equal(historyScope(index, pricedPart([{ partNumbers: [], price: 1, description: "Test bracket" }])), "");
+  assert.equal(historyScope(index, null), "");
 });
 
 test("the price panel's decision covers every case once", () => {

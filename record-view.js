@@ -81,6 +81,17 @@ export function partLines(records, part) {
     : (record.partNumbers || []).some((partNumber) => partKey(partNumber) === key)));
 }
 
+// The part number to scope the list to, so that it shows this part's whole history and nothing
+// else. One part number: itself. A combination: one of its part numbers that is never named
+// outside the combination. Empty when each of them also appears on other lines: no part-number
+// scope would then show the combination alone, so none is offered. `index` is buildPartIndex
+// over the lines the history counts.
+export function historyScope(index, part) {
+  if (!part?.labeled) return "";
+  if (!part.combined) return part.partNumber;
+  return part.partNumbers.find((partNumber) => (index?.get(partKey(partNumber)) || []).every((record) => priceIdentity(record) === part.identity)) || "";
+}
+
 // What the price panel, its chart and the copied summary may say about the lines in the list.
 // One decision, so the three cannot disagree.
 //   none     no line is priced

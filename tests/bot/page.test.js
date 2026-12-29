@@ -149,7 +149,10 @@ test("the price panel, its chart and the copied summary share one decision", () 
   // Priced lines the list leaves out count too, even inside a work order the list does show.
   assert.match(app, /const allPriced = allLines\.filter\(isPriced\)\.length;\n  const herePriced = hereLines\.filter\(isPriced\)\.length;/);
   assert.match(html, /id="partHistoryBtn"/);
-  assert.match(app, /\$\("partHistoryBtn"\)\.hidden = view\.kind !== "partial";/);
+  // The history button is offered only when one search shows exactly the history it names.
+  assert.match(app, /scopeTo: historyScope\(state\.partIndex, part\),/);
+  assert.match(app, /const offerHistory = view\.kind === "partial" && Boolean\(view\.scopeTo\);\n  \$\("partHistoryBtn"\)\.hidden = !offerHistory;/);
+  assert.match(app, /if \(state\.priceView\?\.scopeTo\) openPriceHistory\(state\.priceView\.scopeTo, state\.selectedRow\);/);
   // A fee item line that names no part is hidden with the other fee lines, before anything counts it.
   assert.ok(app.indexOf("isFeeItemLine(record)) record.isCharge = true;") < app.indexOf("state.partIndex = buildPartIndex("));
   // A fee line that carries only a WO REF names no part, so references are set apart first.
