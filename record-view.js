@@ -162,3 +162,13 @@ export function listPreviews(records, field = "description") {
   }
   return previews;
 }
+
+// How many of the first three columns stay in place: as many as still leave the widest column
+// that scrolls, a released one included, in full view beside them. An unmeasured list keeps all.
+export function pinnedColumnCount(widths, room) {
+  let pinned = Math.min(3, widths.length);
+  if (!(room > 0)) return pinned;
+  const held = (count) => widths.slice(0, count).reduce((total, width) => total + width, 0);
+  while (pinned > 0 && room - held(pinned) < Math.max(0, ...widths.slice(pinned)) + 16) pinned -= 1;
+  return pinned;
+}

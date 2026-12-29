@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "../../record-view.js";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
 let row = 0;
@@ -210,4 +210,26 @@ test("a part number is compared whole: AB-100 is not AB-1000", () => {
   assert.equal(partKey(" ab-100 "), "AB-100");
   assert.notEqual(partKey("AB-100"), partKey("AB-1000"));
   assert.equal(partKey(null), "");
+});
+
+test("only as many columns stay in place as leave every other column in full view", () => {
+  // Received, WO, Customer, Line description, Unit price.
+  const standard = [104, 68, 132, 130, 100];
+  assert.equal(pinnedColumnCount(standard, 800), 3);
+  assert.equal(pinnedColumnCount(standard, 450), 3);
+  // 360 wide: three held leave 56, too little for the description; two held leave 188.
+  assert.equal(pinnedColumnCount(standard, 360), 2);
+  // A wide third column is counted once it is let go: two held would leave 188 for its 260.
+  assert.equal(pinnedColumnCount([104, 68, 260, 130, 100], 360), 0);
+  assert.equal(pinnedColumnCount([104, 68, 260, 130, 100], 420), 1);
+  // A wide second column the same way.
+  assert.equal(pinnedColumnCount([104, 240, 132, 130, 100], 380), 1);
+  assert.equal(pinnedColumnCount([104, 240, 132, 130, 100], 330), 0);
+  // Three columns and nothing else: all held when they fit, none when the list is narrower than
+  // they are, because a held column never scrolls into view.
+  assert.equal(pinnedColumnCount([104, 68, 132], 400), 3);
+  assert.equal(pinnedColumnCount([104, 68, 132], 200), 0);
+  // A list not yet measured, and fewer than three columns.
+  assert.equal(pinnedColumnCount(standard, 0), 3);
+  assert.equal(pinnedColumnCount([104, 68], 500), 2);
 });

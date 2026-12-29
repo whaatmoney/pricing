@@ -1,7 +1,7 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
 import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228d";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -1267,11 +1267,7 @@ function applyStickyOffsets() {
   table.style.setProperty("--sticky-2-w", `${width(0) + width(1)}px`);
   // The first three columns stay put while the rest scroll sideways. In a narrow list they would
   // cover the others, so only as many stay put as leave the widest other column in full view.
-  const room = $("tableWrap").clientWidth;
-  const widest = Math.max(0, ...visible.slice(3).map(([field]) => columnWidth(field)));
-  let pinned = Math.min(3, visible.length);
-  if (room > 0) while (pinned > 0 && room - (width(0) + (pinned > 1 ? width(1) : 0) + (pinned > 2 ? width(2) : 0)) < widest + 16) pinned -= 1;
-  table.dataset.pinned = String(pinned);
+  table.dataset.pinned = String(pinnedColumnCount(visible.map(([field]) => columnWidth(field)), $("tableWrap").clientWidth));
   // A stated width is what makes the browser hold each column to its own width.
   table.style.width = `${visible.reduce((total, [field]) => total + columnWidth(field), 0)}px`;
 }
