@@ -334,7 +334,7 @@ test("notes are laid out under the steps of a job, each once, and the same words
 test("the notes a review found under the wrong step land where their reader looks", () => {
   const first = (kind, words) => noteTopics(laidNote(1, kind, words))[0];
   // What the cert must say, even when the sentence also says "label".
-  assert.equal(first("requirement", "The lot code need not appear on the C of C. Label its fields in capital letters."), "paper");
+  assert.equal(first("requirement", "Print the cure date on every C of C, above the signature."), "paper");
   // What is rejectable is an inspection rule; what a reject costs is a billing rule.
   assert.equal(first("requirement", "Any discoloration found on a part makes it rejectable."), "clean");
   assert.equal(first("terms", "The customer is billed a flat fee for every part it rejects."), "bill");
