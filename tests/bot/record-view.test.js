@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { extractPartNumbers } from "../../core.js";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs, historyScope, partLines, priceHeadline, priceIdentity, pricedPart, priceScope } from "../../record-view.js";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs, historyScope, partLines, priceHeadline, priceIdentity, pricedPart, priceScope, staleExportDays } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
 let row = 0;
@@ -383,4 +383,13 @@ test("the panel's leading figure is one figure, and undated prices are never cal
   assert.equal(priceHeadline(priceScope({ priced: 3, scoped: false }), { price: 5 }, { priced: 3, min: 1, max: 2 }), null);
   assert.equal(priceHeadline(one, null, { priced: 0 }), null);
   assert.equal(priceHeadline(null, null, null), null);
+});
+
+test("the published export can shorten how old it may get, and never lengthen it", () => {
+  assert.equal(staleExportDays({ exportDate: "2027-01-04" }), 8);
+  assert.equal(staleExportDays({ staleAfterDays: 3 }), 3);
+  assert.equal(staleExportDays({ staleAfterDays: 8 }), 8);
+  for (const bad of [0, -1, 9, 30, 2.5, "3", null, NaN]) assert.equal(staleExportDays({ staleAfterDays: bad }), 8, String(bad));
+  assert.equal(staleExportDays(null), 8);
+  assert.equal(staleExportDays({ staleAfterDays: 3 }, 2), 2);
 });

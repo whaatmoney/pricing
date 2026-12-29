@@ -213,3 +213,8 @@ test("the copied pricing summary follows the panel", () => {
   assert.match(copy, /\.\.\.priceSummaryLines\(stats\)/);
   assert.doesNotMatch(copy.slice(0, copy.indexOf("clipboard")), /`Median:/);
 });
+
+test("the hosted export's age is judged by the limit that came with it", () => {
+  assert.match(app, /const stale = age != null && age > staleExportDays\(info, STALE_EXPORT_DAYS\);/);
+  assert.match(app, /const STALE_EXPORT_DAYS = 8;/);
+});

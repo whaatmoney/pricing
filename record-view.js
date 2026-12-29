@@ -301,3 +301,12 @@ export function pinnedColumnCount(widths, room) {
   while (pinned > 0 && room - held(pinned) < Math.max(0, ...widths.slice(pinned)) + 16) pinned -= 1;
   return pinned;
 }
+
+// How many days old the hosted export may be before the page says a newer one is missing.
+// A weekly export is old after `weekly` days. The publish step can send a shorter limit with
+// the export (3 once exports come every weekday). Anything else it sends is ignored, so a
+// bad value can never quiet the warning for longer than the weekly limit.
+export function staleExportDays(info, weekly = 8) {
+  const days = info?.staleAfterDays;
+  return Number.isInteger(days) && days >= 1 && days <= weekly ? days : weekly;
+}

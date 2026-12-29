@@ -1,11 +1,12 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, extractPartNumbers, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
-import { buildCustomerNotesIndex, customerNotesFor, notesByTopic } from "./customer-notes.js?v=20261228f";
-import { buildPartIndex, historyScope, foldText, isFeeItemLine, listPreviews, partHistory, partLines, priceHeadline, priceScope, pricedPart, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
+import { buildCustomerNotesIndex, customerNotesFor, notesByTopic } from "./customer-notes.js?v=20261229a";
+import { buildPartIndex, historyScope, foldText, isFeeItemLine, listPreviews, partHistory, partLines, priceHeadline, priceScope, pricedPart, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, staleExportDays, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261229a";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
 const HOSTED_INFO_URL = "./data/latest.json";
+// A weekly export is old after this many days. The published export can carry a shorter limit: see staleExportDays.
 const STALE_EXPORT_DAYS = 8;
 // Mirrors the Operations Center Find tool (whaatmoney.github.io/qpct) — same
 // URL scheme and localStorage keys, so lookups and group choice are shared.
@@ -345,7 +346,7 @@ async function loadHosted() {
     if (state.file) return;
     showDataset(dataset, { name: info.fileName || info.file, sheetName: "Hosted export" });
     const age = exportAgeDays(info.exportDate);
-    const stale = age != null && age > STALE_EXPORT_DAYS;
+    const stale = age != null && age > staleExportDays(info, STALE_EXPORT_DAYS);
     setSourceSummary([
       `Export of ${formatDate(info.exportDate)}`,
       stale ? `${age} days old, a newer export is missing` : "",
