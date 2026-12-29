@@ -374,15 +374,49 @@ test("a requirement is never lost to the same words filed under another kind", (
   assert.deepEqual(found.endUser.facts.map((item) => item.id), [5]);
 });
 
-test("notes that differ in case, spacing or a unit are different notes", () => {
-  // A note is a quality record: only an exact copy is a duplicate.
-  const texts = ['Print "abc" on every label.', 'Print "ABC" on every label.', "Bake at 5 mT for one hour.", "Bake at 5 MT for one hour.", "Tag  each lot.", "Tag each lot.", "Tag each lot."];
+test("two notes are one only when they read the same on the page", () => {
+  // A note is a quality record: a capital letter or a unit can change what it requires.
+  const texts = ['Print "abc" on every label.', 'Print "ABC" on every label.', "Bake at 5 mT for one hour.", "Bake at 5 MT for one hour.", "Tag each lot.", "Tag each lot.", "Tag  each lot."];
   const index = buildCustomerNotesIndex({ customers: [
     { name: "Moss Tool", facts: texts.map((text, at) => ({ id: at + 1, kind: "requirement", text })) },
     { name: "Nova Launch", facts: texts.map((text, at) => ({ id: at + 11, kind: "requirement", text })) },
   ] });
   const found = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
-  assert.equal(found.customer.count, 6);
-  assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => item.id)).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
-  assert.deepEqual(found.endUser.facts.map((item) => item.id), [11, 12, 13, 14, 15, 16]);
+  // The last three read the same: the page shows a run of spaces as one space.
+  assert.equal(found.customer.count, 5);
+  assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => item.id)).sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+  assert.deepEqual(found.endUser.facts.map((item) => item.id), [11, 12, 13, 14, 15]);
+});
+
+test("from the ledger's note to the page, notes that read differently both survive", () => {
+  // The whole path: the ledger's Markdown, the notes file built from it, the page's lookup.
+  const parsed = parseCustomerNote(note("Acme Valve", [
+    "### Requirements",
+    "",
+    '- Print "abc" on every label. *(fact 21, 2026-01-02)*',
+    '- Print "ABC" on every label. *(fact 22, 2026-01-02)*',
+    "- Bake at 5 mT for one hour. *(fact 23, 2026-01-02)*",
+    "- Bake at 5 MT for one hour. *(fact 24, 2026-01-02)*",
+    "- Tag each lot. *(fact 25, 2026-01-02)*",
+    "- Tag  each   lot. *(fact 26, 2026-01-02)*",
+    "",
+    "### Terms",
+    "",
+    "- Tag each lot. *(fact 27, 2026-01-02)*",
+  ].join("\n")), "Acme Valve (customer).md");
+  assert.deepEqual(parsed.skipped, []);
+  // Markdown does not keep a run of spaces, and neither does the notes file: 25 and 26 are the same words there.
+  assert.equal(parsed.facts.find((item) => item.id === 26).text, "Tag each lot.");
+  const { file } = customerNotesFile([parsed], { asOf: "2026-01-05", source: "test" });
+  const found = customerNotesFor({ customer: "ACME VALVE" }, buildCustomerNotesIndex(file));
+  const shown = found.customer.groups.flatMap((group) => group.facts.map((item) => [item.id, item.kind, item.text]));
+  // Every note that reads differently is there, unchanged; the one repeated note shows once, as the requirement.
+  assert.deepEqual(shown, [
+    [21, "requirement", 'Print "abc" on every label.'],
+    [22, "requirement", 'Print "ABC" on every label.'],
+    [23, "requirement", "Bake at 5 mT for one hour."],
+    [24, "requirement", "Bake at 5 MT for one hour."],
+    [25, "requirement", "Tag each lot."],
+  ]);
+  assert.equal(found.customer.count, 5);
 });

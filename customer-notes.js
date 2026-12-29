@@ -214,15 +214,19 @@ export function notesByTopic(facts) {
   })).filter((topic) => topic.facts.length);
 }
 
-// The same note filed twice in the ledger shows once. Only an exact copy counts: a note is a
-// quality record, and a difference of case or spacing can be a difference in what it requires
-// (a label's literal text, a unit). Where one of the copies is a requirement, that copy is the
-// one kept, in the place of the first, so a requirement is never lost to its duplicate.
+// The same note filed twice in the ledger shows once. Two notes are the same only when they
+// read the same on the page, letter for letter: a note is a quality record, and a capital
+// letter can change what it requires (a label's literal text, a unit). Runs of spaces are the
+// one thing not told apart, because they never reach the reader: the ledger's notes are
+// Markdown, the notes file is built from them with runs of spaces closed up (bot/lib/
+// customer-notes.js), and the page shows any run as one space. Where one of the copies is a
+// requirement, that copy is the one kept, in the place of the first, so a requirement is
+// never lost to its duplicate.
 function distinct(facts) {
   const seen = new Map();
   const kept = [];
   for (const fact of facts) {
-    const key = String(fact.text);
+    const key = String(fact.text).replace(/\s+/g, " ").trim();
     if (!seen.has(key)) { seen.set(key, kept.length); kept.push(fact); continue; }
     const at = seen.get(key);
     if (fact.kind === "requirement" && kept[at].kind !== "requirement") kept[at] = fact;
