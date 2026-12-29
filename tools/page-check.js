@@ -46,7 +46,9 @@ export function pageCheck() {
     const wos = rows.map(woOf).filter((wo) => wo != null);
     // 90072 also answers to 90072WA: the number with a suffix that does not start with a digit.
     const same = (stored) => stored === typed || (/^\d+$/.test(typed) && stored.startsWith(typed) && !/^\d/.test(stored.slice(typed.length)));
-    if (typed && !/\s/.test(typed) && wos.some(same)) check("a typed work order opens that work order", selected && same(woOf(selected) || "") && same(wos[0]), `typed ${typed}, open ${woOf(selected)}, first row ${wos[0]}`);
+    // With the WO column hidden there is no cell to read, and both rules rest.
+    if (!document.querySelector('.history-table thead th[data-field="wo"]')) { /* nothing to compare */ }
+    else if (typed && !/\s/.test(typed) && wos.some(same)) check("a typed work order opens that work order", selected && same(woOf(selected) || "") && same(wos[0]), `typed ${typed}, open ${woOf(selected)}, first row ${wos[0]}`);
     // Five digits that are no work order in the list must be said, not left to look like one.
     else if (/^\d{5}$/.test(typed)) check("a number that is no work order says so", !$("searchNote").hidden && /^No work order|no lines under the filters/.test($("searchNote").textContent), $("searchNote").textContent);
     check("the open line is in view in the list", selected && box(selected).top >= frame.top + head - 1 && box(selected).bottom <= frame.bottom + 1, selected ? `row ${Math.round(box(selected).top)} to ${Math.round(box(selected).bottom)}, list ${Math.round(frame.top + head)} to ${Math.round(frame.bottom)}` : "none");

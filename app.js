@@ -1150,7 +1150,9 @@ function currentLayoutValue(key) {
   // The record's width as drawn: on a narrow screen that is less than the size that was saved.
   if (key === "paneWidth") return $("recordPane").getBoundingClientRect().width || state.layout[key] || 640;
   if (state.layout[key] != null) return state.layout[key];
-  if (key === "workspaceHeight") return $("tableWrap").getBoundingClientRect().height || 480;
+  // The height that is set is the workspace's (the list with its heading, beside the record), so
+  // that is the one measured.
+  if (key === "workspaceHeight") return $("referenceWorkspace").getBoundingClientRect().height || 480;
   if (key === "chartHeight") return $("priceChart").getBoundingClientRect().height || spec.defaultValue;
   return spec.defaultValue;
 }
@@ -1590,7 +1592,14 @@ function renderCustomerBanner() {
   button.type = "button";
   button.className = "text-button";
   button.textContent = (requirements || found.count) === 1 ? "Read it" : "Read them";
-  button.addEventListener("click", () => jumpToBlock("customer"));
+  button.addEventListener("click", () => {
+    // With no line open yet there is no record to read them in: the first line here is opened.
+    if (!state.filtered.some((record) => record.sourceRow === state.selectedRow) && state.filtered.length) {
+      state.selectedRow = state.filtered[0].sourceRow;
+      renderTable();
+    }
+    jumpToBlock("customer");
+  });
   banner.replaceChildren(text, button);
   banner.hidden = false;
 }
