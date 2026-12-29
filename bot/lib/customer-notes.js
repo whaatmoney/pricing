@@ -32,7 +32,12 @@ function ticketSource(source) {
 // customer note. `held` counts the proposed and retired facts, which are left out on purpose. Any
 // other line under "What we know" that does not read as a fact is reported in `skipped`, never
 // dropped in silence.
-export function parseCustomerNote(markdown, fileName = "") {
+// A note saved on Windows has CRLF line endings, and some editors add a byte-order mark. Both
+// are read as plain lines.
+const plainLines = (value) => String(value ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+
+export function parseCustomerNote(source, fileName = "") {
+  const markdown = plainLines(source);
   const front = /^---\n([\s\S]*?)\n---/.exec(markdown);
   const quoted = front && /^customer:\s*(".*")\s*$/m.exec(front[1]);
   if (!quoted) return null;
@@ -89,7 +94,7 @@ export function readCustomerNotes(folder) {
 
 // The day the ledger built its notes, from the "built:" line of its home note. "" when absent.
 export function notesBuiltOn(homeNote) {
-  const front = /^---\n([\s\S]*?)\n---/.exec(homeNote || "");
+  const front = /^---\n([\s\S]*?)\n---/.exec(plainLines(homeNote));
   const built = front && /^built:\s*(\d{4}-\d{2}-\d{2})\s*$/m.exec(front[1]);
   return built ? built[1] : "";
 }

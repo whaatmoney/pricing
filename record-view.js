@@ -2,7 +2,7 @@
 // how much of a long instruction to show first, and whether a set of lines is one customer's.
 // Kept apart from core.js, and free of the page, so it can be tested without a browser.
 
-const partKey = (value) => String(value ?? "").trim().toUpperCase();
+export const partKey = (value) => String(value ?? "").trim().toUpperCase();
 
 // Every line that names a part number, by part number. Built once per export.
 export function buildPartIndex(records) {

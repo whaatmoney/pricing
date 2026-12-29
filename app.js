@@ -1,7 +1,7 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
-import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228a";
-import { buildPartIndex, foldText, listPreviews, partHistory, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228c";
+import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228b";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -44,6 +44,9 @@ const state = {
   selectedRow: null,
   // The line the record is showing, so a new line opens at the top and a redraw keeps its place.
   shownRow: null,
+  // How many lines the list draws. It starts at PAGE_SIZE with every search and grows by the
+  // "Show more" row, or to reach a line that was asked for by name.
+  limit: PAGE_SIZE,
   // The description column's width while it is fitting itself to the list, else null.
   fittedDescription: null,
   // Every line that names a part number, by part number: the record's "been before" list.
@@ -149,6 +152,11 @@ function bindEvents() {
   $("reviewEvidenceBtn").addEventListener("click", () => $("results").scrollIntoView({ behavior: "smooth", block: "start" }));
   document.querySelectorAll("[data-copy-stat]").forEach((button) => button.addEventListener("click", copyStat));
   window.addEventListener("resize", debounce(renderChart, 100));
+  // A saved record width is fitted again whenever the workspace changes size, and once it first
+  // appears: before a file is loaded it has no width to fit to.
+  const refitPane = debounce(() => { if (state.layout.paneWidth != null) applyLayout("paneWidth", state.layout.paneWidth, false); }, 60);
+  if (typeof ResizeObserver === "function") new ResizeObserver(refitPane).observe($("referenceWorkspace"));
+  else window.addEventListener("resize", refitPane);
   // The list changes width when the window does, when the record is dragged wider, and when a
   // page scrollbar comes or goes. The columns are fitted again each time.
   if (typeof ResizeObserver === "function") new ResizeObserver(debounce(applyStickyOffsets, 60)).observe($("tableWrap"));
@@ -516,7 +524,9 @@ function customerKeydown(event) {
 // a line that has scrolled out of the list. keepSelection is for a jump made from the record.
 function applyFilters(options) {
   if (!state.records.length) return;
-  if (options?.keepSelection !== true) state.selectedRow = null;
+  // A new search or filter starts the record at its top, even when the same line stays first.
+  if (options?.keepSelection !== true) { state.selectedRow = null; state.shownRow = null; }
+  state.limit = PAGE_SIZE;
   syncCustomerTrigger();
   $("showZeroChip").classList.toggle("active", $("showZero").checked);
   $("showZeroChip").setAttribute("aria-checked", String($("showZero").checked));
@@ -528,6 +538,9 @@ function applyFilters(options) {
   const tokens = $("q").value.trim().toLowerCase().replace(/^wo\s*#?\s*(?=\d)/, "").match(/"[^"]+"|\S+/g)?.map((token) => token.replace(/^"|"$/g, "")) || [];
   const customer = $("customer").value;
   const pn = $("pn").value.trim().toLowerCase();
+  // A part number set by a link in the record means that part and no other: AB-100, not AB-1000.
+  // It is matched as the record's own history is. Typed into the field, it is "contains".
+  const exactPart = state.linkedPart && $("pn").value === state.linkedPart ? partKey(state.linkedPart) : "";
   const process = $("process").value.trim().toLowerCase();
   const from = $("dateFrom").value;
   const to = $("dateTo").value;
@@ -539,7 +552,7 @@ function applyFilters(options) {
   state.filtered = state.records.filter((record) => {
     if (!showZero && !(record.price > 0)) return false;
     if (customer && record.customer !== customer) return false;
-    if (pn && !record.pnSearch.includes(pn)) return false;
+    if (exactPart ? !(record.partNumbers || []).some((partNumber) => partKey(partNumber) === exactPart) : pn && !record.pnSearch.includes(pn)) return false;
     if (process && !record.process.toLowerCase().includes(process)) return false;
     if (from && (!record.date || record.date < from)) return false;
     if (to && (!record.date || record.date > to)) return false;
@@ -578,6 +591,8 @@ function narrowToTypedWorkOrder(hiddenFeeLines) {
   const showAll = state.mentionsFor === found.key;
   state.typedWo = { key: found.key, labels: found.labels, others: found.others.length, partLines: found.partLines, showAll };
   state.filtered = showAll ? [...found.own, ...found.others] : found.own;
+  // The lines just asked for are drawn, however long the work order is.
+  if (showAll) state.limit = Math.max(state.limit, found.own.length + PAGE_SIZE);
   // The hidden-fee count follows the list: only that work order's fee lines.
   if (!showAll) state.hiddenFees = typedWorkOrder(hiddenFeeLines, search)?.own.length || 0;
 }
@@ -798,7 +813,8 @@ function activeFilters() {
   const filters = [];
   if ($("q").value.trim()) filters.push({ key: "q", label: "Search", value: $("q").value.trim() });
   if ($("customer").value) filters.push({ key: "customer", label: "Customer", value: $("customer").value });
-  if ($("pn").value.trim()) filters.push({ key: "pn", label: "P/N", value: $("pn").value.trim() });
+  // Set by a link in the record, the part number means that part alone, and the chip says so.
+  if ($("pn").value.trim()) filters.push({ key: "pn", label: "P/N", value: state.linkedPart && $("pn").value === state.linkedPart ? `${state.linkedPart} only` : $("pn").value.trim() });
   if ($("process").value.trim()) filters.push({ key: "process", label: "Spec", value: $("process").value.trim() });
   if ($("dateFrom").value) filters.push({ key: "dateFrom", label: "From", value: $("dateFrom").value });
   if ($("dateTo").value) filters.push({ key: "dateTo", label: "To", value: $("dateTo").value });
@@ -1060,6 +1076,9 @@ function bindChartHover() {
 
 // A new key: widths saved for the old narrow side pane would squeeze the record.
 const LAYOUT_KEY = "qpc-pm-layout-2";
+// The list's minimum width and the handle between list and record, as styles.css lays them out.
+const LIST_MIN_WIDTH = 360;
+const PANE_HANDLE_WIDTH = 10;
 const LAYOUT_LIMITS = {
   paneWidth: { min: 420, max: 1400, step: 24, target: () => $("referenceWorkspace"), prop: "--pane-w", defaultValue: null },
   workspaceHeight: { min: 320, max: 1400, step: 24, target: () => $("referenceWorkspace"), prop: "--workspace-h", defaultValue: null },
@@ -1084,7 +1103,11 @@ function applyLayout(key, value, persist) {
     state.layout[key] = null;
   } else {
     const clamped = Math.round(Math.min(spec.max, Math.max(spec.min, value)));
-    target.style.setProperty(spec.prop, `${clamped}px`);
+    // The record never takes the list's minimum width: a size saved on a wide screen is drawn
+    // narrower on a laptop, and comes back when there is room again.
+    const room = key === "paneWidth" ? Math.floor(target.getBoundingClientRect().width) - LIST_MIN_WIDTH - PANE_HANDLE_WIDTH : 0;
+    const drawn = room > 0 ? Math.max(Math.min(clamped, room), Math.min(spec.min, room)) : clamped;
+    target.style.setProperty(spec.prop, `${drawn}px`);
     state.layout[key] = clamped;
   }
   if (key === "chartHeight" && state.records.length) requestAnimationFrame(renderChart);
@@ -1096,8 +1119,9 @@ function applyLayout(key, value, persist) {
 
 function currentLayoutValue(key) {
   const spec = LAYOUT_LIMITS[key];
+  // The record's width as drawn: on a narrow screen that is less than the size that was saved.
+  if (key === "paneWidth") return $("recordPane").getBoundingClientRect().width || state.layout[key] || 640;
   if (state.layout[key] != null) return state.layout[key];
-  if (key === "paneWidth") return $("recordPane").getBoundingClientRect().width || 640;
   if (key === "workspaceHeight") return $("tableWrap").getBoundingClientRect().height || 480;
   if (key === "chartHeight") return $("priceChart").getBoundingClientRect().height || spec.defaultValue;
   return spec.defaultValue;
@@ -1374,12 +1398,15 @@ function updateSortHeaders() {
 }
 
 function renderTable() {
-  const showing = state.filtered.slice(0, PAGE_SIZE);
+  // A line opened by name from the record is always drawn: the list grows to reach it.
+  const asked = state.selectedRow == null ? -1 : state.filtered.findIndex((record) => record.sourceRow === state.selectedRow);
+  if (asked >= state.limit) state.limit = Math.ceil((asked + 1) / PAGE_SIZE) * PAGE_SIZE;
+  const showing = state.filtered.slice(0, state.limit);
   const mostRecentSort = state.sort.field === "date" && state.sort.direction === -1;
   const workOrders = workOrderCount(state.filtered);
   $("resultCount").textContent = [
     workOrders ? `on ${whole.format(workOrders)} work order${workOrders === 1 ? "" : "s"}` : "",
-    state.filtered.length > PAGE_SIZE ? `showing the ${mostRecentSort ? "newest" : "first"} ${whole.format(PAGE_SIZE)}` : "",
+    state.filtered.length > state.limit ? `showing the ${mostRecentSort ? "newest" : "first"} ${whole.format(state.limit)}` : "",
   ].filter(Boolean).join(" · ");
   renderSearchNote();
   renderCustomerBanner();
@@ -1452,6 +1479,30 @@ function renderTable() {
     });
     return tr;
   }));
+  // More lines than are drawn: one row at the end brings the next ones in. Nothing in the list
+  // is out of reach.
+  const left = state.filtered.length - showing.length;
+  if (left > 0) {
+    const tr = document.createElement("tr");
+    tr.className = "more-row";
+    const td = document.createElement("td");
+    td.colSpan = visibleColumns().length;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button";
+    button.textContent = `Show ${whole.format(Math.min(left, PAGE_SIZE))} more`;
+    button.addEventListener("click", () => {
+      const from = showing.length;
+      state.limit += PAGE_SIZE;
+      renderTable();
+      $("tableBody").children[from]?.focus({ preventScroll: true });
+    });
+    const note = document.createElement("span");
+    note.textContent = `${whole.format(left)} more line${left === 1 ? "" : "s"} not shown`;
+    td.append(note, button);
+    tr.append(td);
+    $("tableBody").append(tr);
+  }
   renderRecordPane(selected, showing.length > 0);
 }
 
@@ -1730,7 +1781,7 @@ function scopeToPart(partNumber, selectRow) {
 
 // Opens a line from the record's history. If the list already holds it, the list is left alone.
 function openRecord(target, partNumber) {
-  if (state.filtered.slice(0, PAGE_SIZE).includes(target)) {
+  if (state.filtered.slice(0, state.limit).includes(target)) {
     state.selectedRow = target.sourceRow;
     renderTable();
     revealSelectedRow();
@@ -1740,7 +1791,11 @@ function openRecord(target, partNumber) {
 }
 
 function openPriceHistory(partNumber, selectRow) {
-  if ($("pn").value.trim().toLowerCase() !== String(partNumber).toLowerCase() || $("q").value.trim() || $("customer").value || $("process").value.trim()) scopeToPart(partNumber, selectRow);
+  // The link means this part's whole history. Any other search, date range or price-gap setting
+  // is replaced, not kept.
+  const scoped = state.linkedPart === partNumber && $("pn").value === partNumber && $("showZero").checked
+    && !["q", "customer", "process", "dateFrom", "dateTo"].some((id) => $(id).value.trim());
+  if (!scoped) scopeToPart(partNumber, selectRow);
   $("pricingAnalysis").open = true;
   $("pricingAnalysis").scrollIntoView({ behavior: "smooth", block: "start" });
 }

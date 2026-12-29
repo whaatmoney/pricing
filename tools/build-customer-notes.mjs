@@ -17,6 +17,8 @@ const home = path.join(values.ledger, "Ledger Home.md");
 const asOf = fs.existsSync(home) ? notesBuiltOn(fs.readFileSync(home, "utf8")) : "";
 const matches = values.matches ? JSON.parse(fs.readFileSync(values.matches, "utf8")) : {};
 const { file, unused } = customerNotesFile(customers, { asOf, source: "Ticket ledger customer notes", matches });
+// An empty table would read on the page as every customer having no notes. Nothing is written.
+if (!file.customers.length) { console.error(`No customer with facts was found in ${files} notes under ${values.ledger}. Nothing written.`); process.exit(1); }
 fs.writeFileSync(values.out, JSON.stringify(file));
 if (values.skipped) fs.writeFileSync(values.skipped, JSON.stringify(skipped, null, 2));
 

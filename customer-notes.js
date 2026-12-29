@@ -37,17 +37,17 @@ export function isoDate(value) {
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value ? value : "";
 }
 
-const MAX_TEXT = 2000;
 const MAX_SOURCE = 200;
 
-// Only a fact the page can show is kept: a known kind and some text. Anything else in the file is
-// dropped rather than printed half-read.
+// Only a fact the page can show is kept: a known kind and some text. A fact is never dropped for
+// its length: a long requirement is still a requirement, and leaving it out would read as the
+// customer having none.
 function usableFacts(list) {
   const facts = [];
   for (const raw of Array.isArray(list) ? list : []) {
     if (!raw || typeof raw !== "object" || !KINDS.includes(raw.kind)) continue;
     const body = text(raw.text);
-    if (!body || body.length > MAX_TEXT) continue;
+    if (!body) continue;
     facts.push({
       id: Number.isInteger(raw.id) && raw.id > 0 ? raw.id : null,
       kind: raw.kind,
@@ -67,8 +67,12 @@ function usableFacts(list) {
 // they carry at most one company form between them ("Acme Mfg" and "Acme Mfg, LLC"). When two of
 // them carry different forms ("Corp" and "LLC") they are different companies: each keeps its own
 // facts, and a line joins only to the one whose form it has.
-// A match is the export's name in full, form included. It never takes a name some customer holds
-// as its own, and a name two different customers both list as a match joins to neither.
+// The same holds for the export's name. A line whose name carries a form joins only to a ledger
+// customer with that form or with none: "Acme Engineering LLC" never takes the notes of "Acme
+// Engineering Corp", whether or not the ledger also holds an LLC. Only a listed match can say
+// the two are one customer.
+// A match is the export's name in full, form included. It never takes a name some customer
+// already answers to, and a name two different customers both list as a match joins to neither.
 export function buildCustomerNotesIndex(file) {
   const groups = new Map();
   let facts = 0;
@@ -95,11 +99,13 @@ export function buildCustomerNotesIndex(file) {
       const slot = forms.size > 1 ? customer.form : "";
       const kept = byForm.get(slot);
       if (kept) kept.facts.push(...customer.facts); else byForm.set(slot, { name: customer.name, facts: [...customer.facts] });
+      if (customer.form) byForm.get(slot).form = customer.form;
       merged.set(customer, byForm.get(slot));
     }
     for (const customer of byForm.values()) customers.add(customer);
     own.set(key, forms.size > 1 ? { byForm } : { one: byForm.get("") });
   }
+  for (const customer of customers) customer.form = customer.form || "";
   const matched = new Map();
   const contested = new Set();
   for (const [source, matches] of withMatches) {
@@ -108,7 +114,7 @@ export function buildCustomerNotesIndex(file) {
       const matchedFrom = text(match?.name);
       const { key, form } = customerName(matchedFrom);
       const full = `${key}|${form}`;
-      if (!key || own.has(key) || contested.has(full)) continue;
+      if (!key || ownCustomer(own, key, form) || contested.has(full)) continue;
       const other = matched.get(full);
       if (other && other.customer !== customer) { matched.delete(full); contested.add(full); continue; }
       matched.set(full, { customer, matchedFrom, confirmed: match.confirmed === true });
@@ -117,15 +123,22 @@ export function buildCustomerNotesIndex(file) {
   return { own, matched, customers: customers.size, facts };
 }
 
+// The ledger customer that answers to this key and company form by its own name, or null. Two
+// different forms never answer to each other; a name with no form answers to the one customer
+// that holds the key.
+function ownCustomer(own, key, form) {
+  const group = own.get(key);
+  if (!group) return null;
+  if (group.byForm) return group.byForm.get(form) || null;
+  return form && group.one.form && group.one.form !== form ? null : group.one;
+}
+
 // The ledger customer for a name as the export writes it: { customer, matchedFrom, confirmed }, or null.
 function findCustomer(index, value) {
   const { key, form } = customerName(value);
   if (!key) return null;
-  const group = index.own.get(key);
-  if (group) {
-    const customer = group.one || group.byForm.get(form);
-    return customer ? { customer, matchedFrom: "", confirmed: true } : null;
-  }
+  const customer = ownCustomer(index.own, key, form);
+  if (customer) return { customer, matchedFrom: "", confirmed: true };
   return index.matched.get(`${key}|${form}`) || null;
 }
 

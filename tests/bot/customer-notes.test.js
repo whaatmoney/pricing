@@ -209,7 +209,7 @@ test("a file with bad rows keeps only the facts the page can show", () => {
     null,
     { name: "", facts: [fact(1, "note")] },
     { name: "Hale Seals", facts: "nope" },
-    { name: "Iris Pumps", facts: [null, { kind: "gossip", text: "x" }, { kind: "note", text: "  " }, { kind: "note", text: "x".repeat(2001) },
+    { name: "Iris Pumps", facts: [null, { kind: "gossip", text: "x" }, { kind: "note", text: "  " },
       { id: "7", kind: "note", text: " kept ", date: "2026-02-30", source: 5 }] },
   ] });
   assert.equal(index.facts, 1);
@@ -222,4 +222,47 @@ test("a file with bad rows keeps only the facts the page can show", () => {
 test("where a fact came from, in a few words", () => {
   assert.equal(factSource({ id: 12, date: "2026-01-02", source: "#40" }, (value) => `on ${value}`), "Fact 12 · on 2026-01-02 · #40");
   assert.equal(factSource({ id: null, date: "", source: "" }), "");
+});
+
+test("a long fact is kept whole, so a customer with one long requirement still has notes", () => {
+  const long = "Bag each part. ".repeat(200).trim();
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Juno Fittings", facts: [{ id: 3, kind: "requirement", text: long }] }] });
+  const found = customerNotesFor({ customer: "JUNO FITTINGS" }, index).customer;
+  assert.equal(found.count, 1);
+  assert.equal(found.groups[0].facts[0].text, long);
+});
+
+test("a line's company form never takes the notes of the same name with another form", () => {
+  // Only the Corp has notes. The LLC is a different company and gets none.
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Kite Engineering Corp", facts: [fact(1, "requirement")] }] });
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING CORP" }, index).customer.name, "Kite Engineering Corp");
+  assert.equal(customerNotesFor({ customer: "Kite Engineering Corporation" }, index).customer.name, "Kite Engineering Corp");
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING" }, index).customer.name, "Kite Engineering Corp");
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING LLC" }, index).customer, null);
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING, INC." }, index).customer, null);
+  // The same holds for an end user.
+  assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: "KITE ENGINEERING LLC" }, index).endUser, null);
+  // A ledger name with no form answers to any form of the line's name.
+  const plain = buildCustomerNotesIndex({ customers: [{ name: "Moss Tooling", facts: [fact(2, "note")] }] });
+  assert.equal(customerNotesFor({ customer: "MOSS TOOLING LLC" }, plain).customer.name, "Moss Tooling");
+});
+
+test("only a listed match joins two company forms of one name", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Kite Engineering Corp", facts: [fact(1, "requirement")], matches: [{ name: "KITE ENGINEERING LLC", confirmed: true }, { name: "KITE ENGINEERING CORP", confirmed: true }] },
+  ] });
+  const joined = customerNotesFor({ customer: "KITE ENGINEERING LLC" }, index).customer;
+  assert.deepEqual([joined.name, joined.matchedFrom, joined.confirmed], ["Kite Engineering Corp", "KITE ENGINEERING LLC", true]);
+  // Its own name is not a match: it joins by name.
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING CORP" }, index).customer.matchedFrom, "");
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING INC" }, index).customer, null);
+});
+
+test("a note saved with Windows line endings or a byte-order mark reads the same", () => {
+  const body = ["### Requirements", "", "- Certs show the lot number. *(fact 12, 2026-01-02 · [[T-40|#40]])*"].join("\n");
+  const unix = parseCustomerNote(note("Acme Valve", body), "Acme Valve (customer).md");
+  const windows = parseCustomerNote("\uFEFF" + note("Acme Valve", body).replace(/\n/g, "\r\n"), "Acme Valve (customer).md");
+  assert.equal(unix.facts.length, 1);
+  assert.deepEqual(windows, unix);
+  assert.equal(notesBuiltOn("---\r\nbuilt: 2026-01-05\r\ntickets: 3\r\n---\r\n\r\n# Ledger\r\n"), "2026-01-05");
 });

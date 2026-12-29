@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPartIndex, foldText, listPreviews, partHistory, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "../../record-view.js";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
 let row = 0;
@@ -204,4 +204,10 @@ test("other lines that carry the typed number as their part number are counted a
   assert.equal(found.partLines, 2);
   assert.equal(partNumberLines(records, ""), 0);
   assert.equal(partNumberLines([{ sourceRow: 9 }], "90024"), 0);
+});
+
+test("a part number is compared whole: AB-100 is not AB-1000", () => {
+  assert.equal(partKey(" ab-100 "), "AB-100");
+  assert.notEqual(partKey("AB-100"), partKey("AB-1000"));
+  assert.equal(partKey(null), "");
 });

@@ -439,6 +439,8 @@ td.source-text { line-height: 1.45; }
 td.number { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; white-space: nowrap; }
 td.number.is-zero { color: var(--faint); font-weight: 500; }
 .empty-cell { padding: 64px var(--s6); color: var(--muted); text-align: center; }
+.more-row td { padding: var(--s4) var(--s3); color: var(--muted); font-size: 12.5px; text-align: center; }
+.more-row .text-button { margin-left: var(--s3); font-size: 12.5px; }
 
 /* Scroll-edge fades: a progressive overlay that says "more below" without a hard edge. */
 .table-wrap::after, .record-pane::after { content: ""; position: sticky; bottom: 0; left: 0; display: block; height: 28px; margin-top: -28px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--surface)); }
