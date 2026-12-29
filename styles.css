@@ -496,6 +496,8 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 @container (min-width: 900px) { .record-body { grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); } }
 .record-col { min-width: 0; }
 .record-block { padding: var(--s4) 0 var(--s5); border-top: 1px solid var(--line); scroll-margin-top: 84px; }
+/* A field a tile jumps to clears the page's top bar the same way a block does. */
+.record-field[data-block] { scroll-margin-top: 84px; }
 .record-block > h3 { margin: 0 0 var(--s1); font-size: 13.5px; font-weight: 600; letter-spacing: -.005em; }
 .record-field { padding: var(--s2) 0 0; }
 .record-field strong { display: block; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }

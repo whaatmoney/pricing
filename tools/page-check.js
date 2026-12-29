@@ -42,7 +42,8 @@ export function pageCheck() {
     // A typed work order number opens that work order, not another line that mentions the digits.
     const typed = $("q").value.trim().toUpperCase().replace(/^WO\s*#?\s*/, "");
     // The work order cell is found by its field, wherever the column sits. Hidden, these rules rest.
-    const woOf = (row) => row?.querySelector('td[data-field="wo"]')?.textContent.trim().toUpperCase() ?? null;
+    // Read the way the page reads a work order: upper case, without a leading "WO".
+    const woOf = (row) => row?.querySelector('td[data-field="wo"]')?.textContent.trim().toUpperCase().replace(/^WO\s*#?\s*/, "") ?? null;
     const wos = rows.map(woOf).filter((wo) => wo != null);
     // 90072 also answers to 90072WA: the number with a suffix that does not start with a digit.
     const same = (stored) => stored === typed || (/^\d+$/.test(typed) && stored.startsWith(typed) && !/^\d/.test(stored.slice(typed.length)));
