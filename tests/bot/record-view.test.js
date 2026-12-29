@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { extractPartNumbers } from "../../core.js";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs } from "../../record-view.js";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs, priceIdentity, pricedPart, priceScope } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
 let row = 0;
@@ -267,6 +267,14 @@ test("a customer's WO REF on a line is a reference, not a second part number", (
   // A second labeled part number stays a part number, and so does one the reference only starts like.
   assert.deepEqual(refs("P/N: ZZ-1000-04\nP/N: ZZ-1000-05"), []);
   assert.deepEqual(refs("P/N: 9900006\nWO REF: 9900006/T1 OP# 20"), ["9900006/T1 OP# 20"]);
+  // Another labeled value later on the same line is not part of the reference.
+  assert.deepEqual(refs("WO REF: 9900010; P/N: ZZ-1000-10"), ["9900010"]);
+  assert.deepEqual(refs("WO REF: 9900011, P/N: ZZ-1000-11"), ["9900011"]);
+  assert.deepEqual(refs("WO REF: P/N: ZZ-1000-12"), []);
+  for (const text of ["WO REF: 9900010; P/N: ZZ-1000-10", "WO REF: 9900013 P/N: ZZ-1000-13", "WO REF: P/N: ZZ-1000-12"]) {
+    const kept = read(text).partNumbers.filter((value) => !refs(text).includes(value));
+    assert.ok(kept.some((value) => value.startsWith("ZZ-1000-")) || !read(text).partNumbers.some((value) => value.startsWith("ZZ-1000-")), text);
+  }
   // A value that is also given as the part number is the part number.
   assert.deepEqual(refs("P/N: 9900007\nWO REF: 9900007"), []);
   // A fee line that carries only a reference is left with no part number.
@@ -278,4 +286,49 @@ test("a customer's WO REF on a line is a reference, not a second part number", (
   assert.deepEqual(refs(""), []);
   assert.deepEqual(workOrderRefs(null, extractPartNumbers), []);
   assert.deepEqual(workOrderRefs(line), []);
+});
+
+test("one part is told by every part number a line names, or by its description", () => {
+  const priced = (partNumbers, price, description = "", sourceRow = 1) => ({ partNumbers, price, description, sourceRow });
+  assert.equal(priceIdentity(priced(["zz-200", "ZZ-100"], 1)), "pn:ZZ-100|ZZ-200");
+  assert.equal(priceIdentity(priced([], 1, "Test  bracket\nsecond line")), "text:TEST BRACKET SECOND LINE");
+  assert.equal(priceIdentity(priced([], 1, "", 7)), "row:7");
+  // The same part on every priced line.
+  assert.deepEqual(pricedPart([priced(["ZZ-100"], 10), priced(["ZZ-100"], 20), priced(["ZZ-900"], 0)]), { identity: "pn:ZZ-100", labeled: true, partNumber: "ZZ-100", label: "ZZ-100" });
+  // A kit that shares its first part number with another kit is not that part.
+  assert.equal(pricedPart([priced(["ZZ-100", "ZZ-200"], 10), priced(["ZZ-100", "ZZ-300"], 30)]), null);
+  assert.equal(pricedPart([priced(["ZZ-100"], 10), priced(["ZZ-100", "ZZ-200"], 30)]), null);
+  // Lines with no labeled part number are one part only when their descriptions are the same.
+  assert.equal(pricedPart([priced([], 10, "Bracket"), priced([], 20, "Tube"), priced([], 30, "Housing")]), null);
+  assert.deepEqual(pricedPart([priced([], 10, "Test bracket"), priced([], 20, "TEST  BRACKET")]), { identity: "text:TEST BRACKET", labeled: false, partNumber: "", label: "Test bracket" });
+  // Two priced lines with nothing to tell them by are not taken for one part.
+  assert.equal(pricedPart([priced([], 10, "", 1), priced([], 20, "", 2)]), null);
+  assert.equal(pricedPart([priced(["ZZ-100"], 0), priced(["ZZ-200"], null)]), null);
+  assert.equal(pricedPart(null), null);
+});
+
+test("the price panel's decision covers every case once", () => {
+  const part = { labeled: true, partNumber: "ZZ-100" };
+  const unlabeled = { labeled: false, partNumber: "", label: "Test bracket" };
+  const kind = (input) => priceScope(input).kind;
+  assert.equal(kind({ priced: 0, scoped: true, part }), "none");
+  // Nothing searched comes before any part, however few lines are priced.
+  assert.equal(kind({ priced: 1, scoped: false }), "broad");
+  assert.equal(kind({ priced: 9, scoped: false, part }), "broad");
+  assert.equal(kind({ priced: 3, scoped: true, part: null }), "mixed");
+  // A part told by description only has no history to check the list against.
+  assert.equal(kind({ priced: 2, scoped: true, part: unlabeled }), "list");
+  assert.equal(kind({ priced: 2, scoped: true, part, allVisits: 5, hereVisits: 1 }), "partial");
+  assert.equal(kind({ priced: 2, scoped: true, part, allVisits: 2, hereVisits: 2 }), "part");
+  // No median, latest or chart except for one part.
+  for (const input of [{ priced: 0, scoped: true }, { priced: 9, scoped: false, part }, { priced: 3, scoped: true }]) {
+    assert.deepEqual([priceScope(input).showMedian, priceScope(input).showLatest, priceScope(input).trend], [false, false, false]);
+  }
+  // One part: a median only when there is more than one price to speak of.
+  assert.equal(priceScope({ priced: 4, scoped: true, part, samePrice: false }).showMedian, true);
+  assert.equal(priceScope({ priced: 4, scoped: true, part, samePrice: true }).showMedian, false);
+  assert.equal(priceScope({ priced: 4, scoped: true, part, samePrice: true }).showLatest, true);
+  assert.equal(priceScope({ priced: 1, scoped: true, part }).showMedian, false);
+  assert.equal(priceScope({ priced: 1, scoped: true, part }).showLatest, false);
+  assert.equal(priceScope().kind, "none");
 });

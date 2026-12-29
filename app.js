@@ -1,7 +1,7 @@
-import { buildDataset, calculateStats, csvCell, exportAgeDays, extractPartNumbers, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
+import { buildDataset, calculateStats, csvCell, exportAgeDays, extractPartNumbers, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
 import { buildCustomerNotesIndex, customerNotesFor, notesByTopic } from "./customer-notes.js?v=20261228f";
-import { buildPartIndex, foldText, isFeeItemLine, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
+import { buildPartIndex, foldText, isFeeItemLine, listPreviews, partHistory, priceScope, pricedPart, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -152,7 +152,7 @@ function bindEvents() {
   $("qualityClose").addEventListener("click", () => toggleQuality(false));
   $("columnsReset").addEventListener("click", resetColumns);
   $("advancedFiltersToggle").addEventListener("click", toggleAdvancedFilters);
-  $("partHistoryBtn").addEventListener("click", () => { if (state.current) openPriceHistory(state.current.partNumber, state.selectedRow); });
+  $("partHistoryBtn").addEventListener("click", () => { if (state.pricePart?.labeled) openPriceHistory(state.pricePart.partNumber, state.selectedRow); });
   $("pricingAnalysis").addEventListener("toggle", () => {
     // The bar sits at the foot of the screen, so what it opens is brought into view.
     const panel = $("pricingAnalysis");
@@ -713,9 +713,9 @@ function hasComparableScope() {
 }
 
 // A current price exists only when the scope is one part; a mix of parts has no single price.
-function currentPriceOf(records) {
-  const partNumber = singlePartLabel(records);
-  const runs = partNumber ? priceRuns(records) : [];
+function currentPriceOf(records, part) {
+  const partNumber = part ? part.label : "";
+  const runs = part ? priceRuns(records) : [];
   if (!runs.length) return null;
   // Priced lines with no date can't be placed in a run, so they count toward the total only.
   const pricedLines = records.filter((record) => record.price > 0);
@@ -747,7 +747,11 @@ function currentPriceCopy(current) {
 
 function renderAnalysis() {
   const stats = calculateStats(state.filtered);
-  const current = state.current = currentPriceOf(state.filtered);
+  const scoped = hasComparableScope();
+  // The one part the priced lines are for, if they are all one part. With nothing searched the
+  // lines are every part and customer, so no part is looked for.
+  const part = state.pricePart = scoped ? pricedPart(state.filtered) : null;
+  const current = state.current = currentPriceOf(state.filtered, part);
   const range = stats.p25 == null ? "—" : `${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`;
   $("sMatches").textContent = whole.format(stats.matches);
   $("sPriced").textContent = whole.format(stats.priced);
@@ -755,120 +759,105 @@ function renderAnalysis() {
   $("sLatest").textContent = formatMoney(stats.latest);
   $("sRecency").textContent = formatDate(stats.latestDate);
   $("sRange").textContent = range;
-  const scoped = hasComparableScope();
-  // Lines for different parts have no price in common: a median or a range across them describes
-  // none of them, so the panel says so instead of offering a number.
-  // One part is told by its part number, or by its description where none is labeled, the way
-  // singlePartLabel tells it.
-  const mixed = state.mixedParts = scoped && stats.priced > 1 && !singlePartLabel(state.filtered);
   // The list may hold only some of one part's work orders (a work order search, a date filter).
-  // Then the panel speaks for the list, and says how much of the part that is.
-  const allVisits = current ? partHistory(state.partIndex, current.partNumber).visits.length : 0;
-  // Counted the way the part's own history counts them, so another part's lines in the list
-  // (unpriced, say) are not taken for this part's work orders.
-  const currentKey = current ? partKey(current.partNumber) : "";
-  const hereVisits = current
-    ? partHistory(buildPartIndex(state.filtered.filter((record) => !record.isCharge && record.partNumbers.some((partNumber) => partKey(partNumber) === currentKey))), current.partNumber).visits.length
+  // Both counts are taken the way the part's own history takes them, so another part's lines in
+  // the list are not counted as this part's work orders.
+  const key = part?.labeled ? partKey(part.partNumber) : "";
+  const allVisits = key ? partHistory(state.partIndex, part.partNumber).visits.length : 0;
+  const hereVisits = key
+    ? partHistory(buildPartIndex(state.filtered.filter((record) => !record.isCharge && record.partNumbers.some((partNumber) => partKey(partNumber) === key))), part.partNumber).visits.length
     : 0;
-  const partial = state.partialPart = current && allVisits > hereVisits ? { all: allVisits, here: hereVisits } : null;
-  // With nothing searched the lines are every part and customer: no one price describes them.
-  const broad = state.broadPrices = !scoped && stats.priced > 1;
-  // One part leads with its current price and how long it has held; a mixed scope leads with the median.
+  const samePrice = Boolean(current) && current.count === current.priced;
+  // One decision for the panel, the chart and the copied summary.
+  const view = state.priceView = { ...priceScope({ priced: stats.priced, scoped, part, allVisits, hereVisits, samePrice }), all: allVisits, here: hereVisits };
+  const lines = `${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}`;
+  // The strip these fill is no longer shown; they are kept in step with the panel all the same.
   $("contextLeadLabel").textContent = current ? "Current price" : "Median";
-  $("contextLead").textContent = formatMoney(current ? current.price : stats.median);
+  $("contextLead").textContent = view.onePart ? formatMoney(current ? current.price : stats.median) : "—";
   $("pRangeLabel").textContent = current ? "All-time median" : "Middle 50%";
-  $("pRange").textContent = current ? formatMoney(stats.median) : range;
-  $("pLatest").textContent = current ? formatDate(current.from) : formatMoney(stats.latest);
-  $("pLatestWrap").classList.toggle("stat-muted", !current && !scoped);
-  $("pLatestLabel").textContent = current ? heldLabel(current) : scoped ? "Latest" : "Latest line";
-  $("pLatestWrap").title = current
-    ? "The most recent priced lines in a row at the current price."
-    : scoped
-      ? "Most recent priced line in the current scope."
-      : "Most recent single priced line across the whole file — search, or pick a customer, P/N, or process to make this comparable.";
+  $("pRange").textContent = view.showMedian ? (current ? formatMoney(stats.median) : range) : "—";
+  $("pLatest").textContent = !view.onePart ? "—" : current ? formatDate(current.from) : formatMoney(stats.latest);
+  $("pLatestWrap").classList.toggle("stat-muted", !view.onePart);
+  $("pLatestLabel").textContent = current ? heldLabel(current) : "Latest";
+  $("pLatestWrap").title = current ? "The most recent priced lines in a row at the current price." : "Most recent priced line in the list.";
   $("pRecency").textContent = formatDate(stats.latestDate);
   $("pPriced").textContent = whole.format(stats.priced);
-  // With nothing searched the median covers every customer and part, which says nothing about one.
-  $("pricingSummary").textContent = !stats.priced
-    ? "No priced lines here"
-    : !scoped
-      ? "Search a part or customer to see its prices"
-      : partial
-      ? `${formatMoney(current.price)} in this list · the part has ${whole.format(partial.all)} work orders`
-      : current
-      ? `${formatMoney(current.price)} ${current.priced === 1 ? "on its one priced line" : current.count === current.priced ? `on all ${whole.format(current.priced)} priced lines` : current.count === 1 ? "on the latest line only" : `on the last ${whole.format(current.count)} priced lines`}`
-      : mixed
-      ? `${whole.format(stats.priced)} priced lines, not all one part · open one part to compare`
-      : `Median ${formatMoney(stats.median)} · ${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}`;
-  // A median and a middle range say nothing new when every price is the same, and nothing true
-  // across different parts.
-  const samePrice = Boolean(current) && current.count === current.priced;
-  for (const id of ["sMedian", "sRange"]) $(id).closest(".stat-row").hidden = Boolean(mixed) || samePrice || broad;
-  $("sLatest").closest(".stat-row").hidden = Boolean(mixed) || broad;
+  const held = current
+    ? current.priced === 1 ? "on its one priced line" : current.count === current.priced ? `on all ${whole.format(current.priced)} priced lines` : current.count === 1 ? "on the latest line only" : `on the last ${whole.format(current.count)} priced lines`
+    : "";
+  const here = current ? `${formatMoney(current.price)} in this list` : `${lines} in this list`;
+  $("pricingSummary").textContent = {
+    none: "No priced lines here",
+    broad: "Search a part or customer to see its prices",
+    mixed: `${lines}, not all one part · open one part to compare`,
+    list: here,
+    partial: `${here} · the part has ${whole.format(allVisits)} work orders`,
+    part: current ? `${formatMoney(current.price)} ${held}` : `Median ${formatMoney(stats.median)} · ${lines}`,
+  }[view.kind];
+  for (const id of ["sMedian", "sRange"]) $(id).closest(".stat-row").hidden = !view.showMedian;
+  $("sLatest").closest(".stat-row").hidden = !view.showLatest;
   // One priced line is said once, in the sentence above; the rows would only repeat it.
   $("sMedian").closest(".stat-rows").hidden = stats.priced <= 1;
   $("scopeTitle").textContent = "These lines are";
-  $("partHistoryBtn").hidden = !partial;
-  $("partHistoryBtn").textContent = partial ? `See all ${whole.format(partial.all)} work orders for this part` : "";
+  $("partHistoryBtn").hidden = view.kind !== "partial";
+  $("partHistoryBtn").textContent = view.kind === "partial" ? `See all ${whole.format(allVisits)} work orders for this part` : "";
   renderRecommendation(stats, current);
   renderChart();
   return stats;
 }
 
 function renderRecommendation(stats, current) {
-  const active = activeFilterLabels();
-  const scoped = hasComparableScope();
+  const view = state.priceView;
+  const part = state.pricePart;
   const ageDays = stats.latestDate ? Math.floor((Date.now() - new Date(`${stats.latestDate}T12:00:00`).getTime()) / 86400000) : Infinity;
   let confidence = "Limited match";
   let confidenceLevel = "low";
-  if (!scoped && stats.priced) {
-    confidence = "Broad baseline";
-    confidenceLevel = "baseline";
-  } else if (stats.priced >= 20 && ageDays <= 730) {
-    confidence = "Strong match";
-    confidenceLevel = "high";
-  } else if (stats.priced >= 5 && ageDays <= 1460) {
-    confidence = "Useful match";
-    confidenceLevel = "medium";
-  }
-  const mixed = state.mixedParts;
-  const partial = state.partialPart;
-  const broad = state.broadPrices;
-  if (mixed) { confidence = "Different parts"; confidenceLevel = "low"; }
-  else if (broad) { confidence = "Nothing searched"; confidenceLevel = "baseline"; }
-  else if (partial) { confidence = "Part of its history"; confidenceLevel = "low"; }
+  if (stats.priced >= 20 && ageDays <= 730) { confidence = "Strong match"; confidenceLevel = "high"; }
+  else if (stats.priced >= 5 && ageDays <= 1460) { confidence = "Useful match"; confidenceLevel = "medium"; }
+  if (view.kind === "mixed") { confidence = "Different parts"; confidenceLevel = "low"; }
+  else if (view.kind === "broad") { confidence = "Nothing searched"; confidenceLevel = "baseline"; }
+  else if (view.kind === "partial") { confidence = "Part of its history"; confidenceLevel = "low"; }
+  else if (view.kind === "list") { confidence = "This list only"; confidenceLevel = "low"; }
   $("confidenceBadge").textContent = stats.priced ? confidence : "No sample";
   $("confidenceBadge").dataset.level = stats.priced ? confidenceLevel : "low";
-  $("confidenceBadge").title = scoped
-    ? "Confidence reflects sample size and how recently matching work was received."
-    : "Unfiltered — all customers and parts.";
-  $("recommendationTitle").textContent = !stats.priced ? "No prices here" : partial ? "Price in this list" : current ? "Current price" : mixed ? "More than one part" : broad ? "Every part and customer" : "Pricing reference range";
-  $("recommendationRange").textContent = current
-    ? formatMoney(current.price)
-    : mixed || broad ? "No single price"
+  $("confidenceBadge").title = view.kind === "broad"
+    ? "Nothing is searched: every customer and part."
+    : "Reflects how many priced lines match and how recently that work was received.";
+  $("recommendationTitle").textContent = {
+    none: "No prices here",
+    broad: "Every part and customer",
+    mixed: "More than one part",
+    list: "Price in this list",
+    partial: "Price in this list",
+    part: current ? "Current price" : "Pricing reference range",
+  }[view.kind];
+  $("recommendationRange").textContent = !view.onePart
+    ? "No single price"
+    : current ? formatMoney(current.price)
     : stats.p25 == null ? "—" : `${formatMoney(stats.p25)} – ${formatMoney(stats.p75)}`;
   // With no priced line there is no number to show, so the large figure and the badge step aside.
   $("recommendationRange").hidden = !stats.priced;
   $("confidenceBadge").hidden = !stats.priced;
-  if (!stats.priced) {
-    $("recommendationCopy").textContent = "None of the lines in this list has a price.";
-  } else if (mixed) {
-    $("recommendationCopy").textContent = `These ${whole.format(stats.priced)} priced lines are not all for one part, so a median or a range across them would describe none of them. Open a line and use “Price history for this part”, or search one part number.`;
-  } else if (partial) {
-    const here = partial.here === 1 ? "1" : whole.format(partial.here);
-    const price = current.priced === 1
+  const lines = `${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}`;
+  const priceHere = !current
+    ? `It has ${lines} here, with no date to tell which is the latest.`
+    : current.priced === 1
       ? `Its price here is ${formatMoney(current.price)}, from ${formatDate(current.from)}.`
       : `The latest price here is ${formatMoney(current.price)}, on ${whole.format(current.count)} priced line${current.count === 1 ? "" : "s"} back to ${formatDate(current.from)}.`;
-    $("recommendationCopy").textContent = `This list holds ${here} of the ${whole.format(partial.all)} work orders for ${current.partNumber}. ${price} The rest of its history is one click away.`;
-  } else if (current) {
-    $("recommendationCopy").textContent = currentPriceCopy(current);
-  } else if (broad) {
-    $("recommendationCopy").textContent = `Nothing is searched, so these ${whole.format(stats.priced)} priced lines are every part and every customer, and no one price describes them. Search a part number to see its prices.`;
-  } else if (!scoped) {
-    $("recommendationCopy").textContent = `Portfolio-wide baseline from ${whole.format(stats.priced)} priced lines. Search, or pick a customer, P/N, or process above, before using the range to support a quote.`;
-  } else {
-    $("recommendationCopy").textContent = `Observed range from ${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}${active.length ? ` matching ${active.join(", ")}` : ""}. The range blends every line in this scope, so narrow to one part number to see its current price.`;
-  }
+  $("recommendationCopy").textContent = {
+    none: () => "None of the lines in this list has a price.",
+    broad: () => stats.priced === 1
+      ? "Nothing is searched, so the one priced line here is not a price for any part you asked about. Search a part number to see its prices."
+      : `Nothing is searched, so these ${lines} are every part and every customer, and no one price describes them. Search a part number to see its prices.`,
+    mixed: () => stats.priced === 1
+      ? "The one priced line here cannot be told from other parts, so no price is offered. Open the line to see its own price."
+      : `These ${lines} are not all for one part, so a median or a range across them would describe none of them. Open a line and use “Price history for this part”, or search one part number.`,
+    list: () => `These lines carry no labeled part number, so Part Memory cannot tell whether this list holds everything for “${part.label}”. ${priceHere}`,
+    partial: () => `This list holds ${whole.format(view.here)} of the ${whole.format(view.all)} work orders for ${part.partNumber}. ${priceHere} The rest of its history is one click away.`,
+    part: () => current
+      ? currentPriceCopy(current)
+      : `Observed range from ${lines} for one part. None of them is dated, so no current price is shown.`,
+  }[view.kind]();
 }
 
 function renderFilterFeedback(stats) {
@@ -989,11 +978,12 @@ function renderQuality() {
 
 function renderChart() {
   const canvas = $("priceChart");
-  if (!canvas || !state.filtered.length) return clearCanvas(canvas);
+  if (!canvas) return;
   const points = state.filtered.filter((record) => record.price > 0 && record.date).sort((a, b) => a.date.localeCompare(b.date));
   // A trend needs one part and at least three dated prices; without them the chart is left out.
-  const trend = !state.mixedParts && !state.broadPrices && points.length >= 3;
-  canvas.closest(".chart-panel").hidden = Boolean(state.filtered.length) && !trend;
+  // This is settled before anything returns, so the panel never shows a chart from an earlier search.
+  const trend = Boolean(state.priceView?.trend) && points.length >= 3;
+  canvas.closest(".chart-panel").hidden = !trend;
   if (!trend) return clearCanvas(canvas);
   const sampled = sampleEvenly(points, Math.max(240, Math.round((canvas.clientWidth || 760) * 0.75)));
   const prices = sampled.map((record) => record.price).sort((a, b) => a - b);
@@ -2365,18 +2355,20 @@ function confirmAction(button, icon, label) {
 // lines that are not all one part or across the whole export, and a price that covers only
 // part of a part's history is called the price in this list.
 function priceSummaryLines(stats) {
-  const { current, partialPart: partial } = state;
-  if (!stats.priced) return ["No priced lines in this list."];
-  if (state.mixedParts) return ["No single price: the priced lines are not all for one part."];
-  if (state.broadPrices) return ["No single price: nothing is searched, so the lines are every part and customer."];
-  const held = current ? `last ${current.count} priced line${current.count === 1 ? "" : "s"}, since ${current.from}` : "";
+  const view = state.priceView || priceScope({});
+  const { current, pricePart: part } = state;
+  if (view.kind === "none") return ["No priced lines in this list."];
+  if (view.kind === "broad") return ["No single price: nothing is searched, so the lines are every part and customer."];
+  if (view.kind === "mixed") return ["No single price: the priced lines are not all for one part."];
+  const held = current ? ` (last ${current.count} priced line${current.count === 1 ? "" : "s"}, since ${current.from})` : "";
+  const coverage = view.kind === "partial"
+    ? `This list holds ${view.here} of the ${view.all} work orders for ${part.partNumber}.`
+    : view.kind === "list" ? "These lines carry no labeled part number, so the list may not hold all of this item's history." : "";
   return [
-    ...(current && partial ? [`Price in this list: ${formatMoney(current.price)} (${held}). This list holds ${partial.here} of the ${partial.all} work orders for ${current.partNumber}.`] : []),
-    ...(current && !partial ? [`Current price: ${formatMoney(current.price)} (${held})`] : []),
-    `Median: ${formatMoney(stats.median)}`,
-    `Trimmed average: ${formatMoney(stats.trimmedAverage)}`,
-    `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`,
-    `Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`,
+    ...(current ? [`${view.kind === "part" ? "Current price" : "Price in this list"}: ${formatMoney(current.price)}${held}`] : []),
+    ...(coverage ? [coverage] : []),
+    ...(view.showMedian ? [`Median: ${formatMoney(stats.median)}`, `Trimmed average: ${formatMoney(stats.trimmedAverage)}`, `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`] : []),
+    ...(view.showLatest ? [`Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`] : []),
   ];
 }
 

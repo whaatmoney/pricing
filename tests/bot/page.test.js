@@ -123,20 +123,24 @@ test("customer notes are laid out by job step, with one count and nothing folded
   for (const name of ["record-notes-chips", "record-notes-chip", "record-notes-topic", "record-notes-count"]) assert.ok(css.includes(`.${name}`), name);
 });
 
-test("the price panel offers no median across different parts, and no chart without a trend", () => {
-  // Lines for different parts have no price in common.
-  // One part is told the way singlePartLabel tells it, so unlabeled lines count too.
-  assert.match(app, /const mixed = state\.mixedParts = scoped && stats\.priced > 1 && !singlePartLabel\(state\.filtered\);/);
-  assert.match(app, /mixed \? "More than one part" : broad \? "Every part and customer" : "Pricing reference range"/);
-  assert.match(app, /mixed \|\| broad \? "No single price"/);
-  assert.match(app, /const trend = !state\.mixedParts && !state\.broadPrices && points\.length >= 3;/);
-  // A list that holds only some of a part's work orders speaks for the list, not for the part.
-  assert.match(app, /partial \? "Price in this list" : current \? "Current price"/);
-  assert.match(app, /allVisits > hereVisits \? \{ all: allVisits, here: hereVisits \} : null/);
-  // The part's work orders in the list are counted as its history counts them, not as every work order in the list.
-  assert.match(app, /const hereVisits = current\n    \? partHistory\(buildPartIndex\(state\.filtered\.filter\(\(record\) => !record\.isCharge && record\.partNumbers\.some\(\(partNumber\) => partKey\(partNumber\) === currentKey\)\)\), current\.partNumber\)\.visits\.length/);
-  assert.doesNotMatch(app, /hereVisits = current \? workOrderCount\(state\.filtered\)/);
+test("the price panel, its chart and the copied summary share one decision", () => {
+  // One part is looked for only when something is searched, and by every part number a line names.
+  assert.match(app, /const part = state\.pricePart = scoped \? pricedPart\(state\.filtered\) : null;/);
+  assert.match(app, /const view = state\.priceView = \{ \.\.\.priceScope\(\{ priced: stats\.priced, scoped, part, allVisits, hereVisits, samePrice \}\)/);
+  assert.doesNotMatch(app, /singlePartLabel/);
+  // The rows, the large figure and the chart all read that decision.
+  assert.match(app, /\$\(id\)\.closest\("\.stat-row"\)\.hidden = !view\.showMedian;/);
+  assert.match(app, /\$\("sLatest"\)\.closest\("\.stat-row"\)\.hidden = !view\.showLatest;/);
+  assert.match(app, /\$\("recommendationRange"\)\.textContent = !view\.onePart\n    \? "No single price"/);
+  assert.match(app, /const trend = Boolean\(state\.priceView\?\.trend\) && points\.length >= 3;/);
+  // The chart panel is hidden or shown before anything returns, so an empty search leaves no old chart.
+  const chart = app.slice(app.indexOf("function renderChart() {"));
+  assert.ok(chart.indexOf('closest(".chart-panel").hidden = !trend;') < chart.indexOf("return clearCanvas(canvas);"));
+  assert.doesNotMatch(chart.slice(0, chart.indexOf('closest(".chart-panel")')), /return clearCanvas/);
+  // The part's work orders in the list are counted as its history counts them.
+  assert.match(app, /partHistory\(buildPartIndex\(state\.filtered\.filter\(\(record\) => !record\.isCharge && record\.partNumbers\.some\(\(partNumber\) => partKey\(partNumber\) === key\)\)\), part\.partNumber\)\.visits\.length/);
   assert.match(html, /id="partHistoryBtn"/);
+  assert.match(app, /\$\("partHistoryBtn"\)\.hidden = view\.kind !== "partial";/);
   // A fee item line that names no part is hidden with the other fee lines, before anything counts it.
   assert.ok(app.indexOf("isFeeItemLine(record)) record.isCharge = true;") < app.indexOf("state.partIndex = buildPartIndex("));
   // A fee line that carries only a WO REF names no part, so references are set apart first.
@@ -185,12 +189,12 @@ test("a WO REF stays on the record under its own name, out of the part numbers",
 test("the copied pricing summary follows the panel", () => {
   const body = app.slice(app.indexOf("function priceSummaryLines("), app.indexOf("async function copySummary("));
   assert.ok(body.length > 0);
-  // No median or range across lines that are not all one part, or across the whole export.
-  assert.ok(body.indexOf("if (state.mixedParts) return") < body.indexOf("`Median:"));
-  assert.ok(body.indexOf("if (state.broadPrices) return") < body.indexOf("`Median:"));
+  // No median or range where the panel shows none.
+  for (const kind of ["none", "broad", "mixed"]) assert.ok(body.indexOf(`view.kind === "${kind}") return`) < body.indexOf("`Median:"), kind);
+  assert.match(body, /\.\.\.\(view\.showMedian \? \[`Median:/);
+  assert.match(body, /\.\.\.\(view\.showLatest \? \[`Latest:/);
   // A price that covers part of a part's history is not called its current price.
-  assert.match(body, /current && partial \? \[`Price in this list:/);
-  assert.match(body, /current && !partial \? \[`Current price:/);
+  assert.match(body, /view\.kind === "part" \? "Current price" : "Price in this list"/);
   const copy = app.slice(app.indexOf("async function copySummary("));
   assert.match(copy, /\.\.\.priceSummaryLines\(stats\)/);
   assert.doesNotMatch(copy.slice(0, copy.indexOf("clipboard")), /`Median:/);

@@ -19,20 +19,80 @@ export function isFeeItemLine(record) {
 // no history of its own and no surface area. These are the entries of a line's part numbers
 // that are such a reference. `extract` is the reader that produced the part numbers
 // (extractPartNumbers in core.js), so a reference is cut where that reader cut it.
-const WO_REF_AT = /\bWO\s*REF\b[^\n\r]*/gi;
+// A reference runs from its label to the end of its value: the end of the line, a comma, a
+// semicolon or an opening parenthesis. Another labeled value later on the same line is not part of it.
+const WO_REF_AT = /\bWO\s*REF\b[^\n\r,;(]*/gi;
+const WO_REF_LABEL = /^WO\s*REF\b[\s:#\-]*/i;
+const squeeze = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toUpperCase();
 export function workOrderRefs(record, extract) {
   const description = String(record?.description ?? "");
   const partNumbers = record?.partNumbers || [];
   if (typeof extract !== "function" || !partNumbers.length) return [];
-  const segments = description.match(WO_REF_AT) || [];
-  if (!segments.length) return [];
-  const named = new Set(segments.flatMap((segment) => extract(segment)).map(partKey));
+  const named = new Set();
+  for (const segment of description.match(WO_REF_AT) || []) {
+    // The value that belongs to this label is the one the text after the label starts with.
+    const rest = squeeze(segment.replace(WO_REF_LABEL, ""));
+    const value = extract(segment).map(squeeze).find((candidate) => candidate && rest.startsWith(candidate));
+    if (value) named.add(value);
+  }
+  if (!named.size) return [];
   // A value the description also gives under another label is a part number in its own right.
-  const elsewhere = new Set(extract(description.replace(WO_REF_AT, "")).map(partKey));
+  const elsewhere = new Set(extract(description.replace(WO_REF_AT, " ")).map(squeeze));
   return partNumbers.filter((partNumber) => {
-    const key = partKey(partNumber);
+    const key = squeeze(partNumber);
     return Boolean(key) && named.has(key) && !elsewhere.has(key);
   });
+}
+
+// What a priced line is a price for: every labeled part number it names, or its description
+// where none is labeled. Two lines are the same part only when this is the same, so a line that
+// names a second part number is not taken for the first part alone.
+export function priceIdentity(record) {
+  const keys = [...new Set((record?.partNumbers || []).map(partKey).filter(Boolean))].sort();
+  if (keys.length) return `pn:${keys.join("|")}`;
+  const text = squeeze(record?.description);
+  return text ? `text:${text}` : `row:${record?.sourceRow ?? ""}`;
+}
+
+// The one part a set of lines prices. Null when no line is priced, or when the priced lines are
+// not all one part. `labeled` is false when the lines carry no part number and are told by
+// their description: such a part has no history to look up.
+export function pricedPart(records) {
+  let identity = "";
+  let first = null;
+  for (const record of records || []) {
+    if (!(Number.isFinite(record?.price) && record.price > 0)) continue;
+    const key = priceIdentity(record);
+    if (identity && key !== identity) return null;
+    identity = key;
+    first ??= record;
+  }
+  if (!first) return null;
+  const labeled = (first.partNumbers || []).some((partNumber) => partKey(partNumber));
+  const partNumber = labeled ? first.partNumbers.find((value) => partKey(value)) : "";
+  const label = labeled ? partNumber : String(first.description ?? "").trim().split("\n")[0].slice(0, 60);
+  return { identity, labeled, partNumber, label };
+}
+
+// What the price panel, its chart and the copied summary may say about the lines in the list.
+// One decision, so the three cannot disagree.
+//   none     no line is priced
+//   broad    nothing is searched: the lines are every part and customer
+//   mixed    the priced lines are not all one part
+//   list     one part, told by description only: the list may not hold all of it
+//   partial  one part, and the list holds only some of its work orders
+//   part     one part, and the list holds all of its work orders
+export function priceScope({ priced = 0, scoped = false, part = null, allVisits = 0, hereVisits = 0, samePrice = false } = {}) {
+  const kind = !priced ? "none" : !scoped ? "broad" : !part ? "mixed" : !part.labeled ? "list" : allVisits > hereVisits ? "partial" : "part";
+  const onePart = kind === "part" || kind === "partial" || kind === "list";
+  return {
+    kind,
+    onePart,
+    // A median and a middle range say nothing new for one price, and nothing true across parts.
+    showMedian: onePart && priced > 1 && !samePrice,
+    showLatest: onePart && priced > 1,
+    trend: onePart,
+  };
 }
 
 // How many different part numbers a set of lines names.
