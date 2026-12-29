@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "../../record-view.js";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, isFeeItemLine, partCount, workOrderRefs } from "../../record-view.js";
 
 // Invented lines only: no real customer, part number or price.
 let row = 0;
@@ -232,4 +232,37 @@ test("only as many columns stay in place as leave every other column in full vie
   // A list not yet measured, and fewer than three columns.
   assert.equal(pinnedColumnCount(standard, 0), 3);
   assert.equal(pinnedColumnCount([104, 68], 500), 2);
+});
+
+test("a line under a fee item that names no part is a fee line, however it is worded", () => {
+  // Part ID 3 is the expedite item, 7330 the lot minimum, 8410 source and cleanroom.
+  assert.equal(isFeeItemLine({ part: "3", description: "Holiday Expedite", partNumbers: [] }), true);
+  assert.equal(isFeeItemLine({ part: " 7330 ", description: "Vacuum bake", partNumbers: [] }), true);
+  assert.equal(isFeeItemLine({ part: "8410", description: "Assembly" }), true);
+  // A lot-priced part filed under the lot minimum item still names its part, so it stays a part line.
+  assert.equal(isFeeItemLine({ part: "7330", description: "P/N: AB-100 REV. C", partNumbers: ["AB-100"] }), false);
+  // Any other Part ID is a part, with or without a labelled part number.
+  assert.equal(isFeeItemLine({ part: "27106", description: "Bracket", partNumbers: [] }), false);
+  assert.equal(isFeeItemLine({ part: "30", description: "Bracket", partNumbers: [] }), false);
+  assert.equal(isFeeItemLine(null), false);
+});
+
+test("the parts a set of lines names are counted once each, whatever their case", () => {
+  assert.equal(partCount([]), 0);
+  assert.equal(partCount([{ partNumbers: ["AB-100"] }, { partNumbers: ["ab-100 "] }, { partNumbers: [] }]), 1);
+  assert.equal(partCount([{ partNumbers: ["AB-100", "AB-200"] }, { partNumbers: ["AB-300"] }, {}]), 3);
+});
+
+test("a customer's WO REF on a line is a reference, not a second part number", () => {
+  const line = { description: "P/N: ZZ-1000-01 REV. A\nTUBE, TEST LINE\nWO REF: 9900001/T1 OP# 20\nOXYGEN CLEAN", partNumbers: ["ZZ-1000-01", "9900001/T1 OP# 20"] };
+  assert.deepEqual(workOrderRefs(line), ["9900001/T1 OP# 20"]);
+  // Spelled without the space, and in lower case.
+  assert.deepEqual(workOrderRefs({ description: "P/N: ZZ-1000-02\nworef: 9900002/t1 op#70", partNumbers: ["ZZ-1000-02", "9900002/T1 OP#70"] }), ["9900002/T1 OP#70"]);
+  // A second labeled part number stays a part number, and so does one that only starts like the reference.
+  assert.deepEqual(workOrderRefs({ description: "P/N: ZZ-1000-03\nP/N: ZZ-1000-04", partNumbers: ["ZZ-1000-03", "ZZ-1000-04"] }), []);
+  assert.deepEqual(workOrderRefs({ description: "P/N: 9900003\nWO REF: 9900003/T1 OP# 20", partNumbers: ["9900003", "9900003/T1 OP# 20"] }), ["9900003/T1 OP# 20"]);
+  // An empty reference, or a line with none, gives nothing.
+  assert.deepEqual(workOrderRefs({ description: "P/N: ZZ-1000-05\nWO REF:", partNumbers: ["ZZ-1000-05"] }), []);
+  assert.deepEqual(workOrderRefs({ description: "", partNumbers: [] }), []);
+  assert.deepEqual(workOrderRefs(null), []);
 });

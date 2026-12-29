@@ -4,6 +4,37 @@
 
 export const partKey = (value) => String(value ?? "").trim().toUpperCase();
 
+// The Part IDs that are the fee items themselves: lot minimum, expedite, source and cleanroom.
+const FEE_ITEMS = new Set(["7330", "3", "8410"]);
+
+// A line filed under a fee item that names no part number is a charge, whatever its description
+// says: a holiday expedite, a misspelt expedite or an assembly charge is not a part's unit price.
+// The description rule in core.js catches the common wordings; this catches the rest.
+export function isFeeItemLine(record) {
+  return FEE_ITEMS.has(String(record?.part ?? "").trim()) && !(record?.partNumbers || []).length;
+}
+
+// A line can carry the customer's own work order reference beside its part number, labeled
+// "WO REF" on the traveler. It identifies the part, but it is not a second part number: it has
+// no history of its own and no surface area. These are the entries of a line's part numbers
+// that are such a reference.
+const WO_REF_RE = /\bWO\s*REF\b\s*[:#]?[ \t]*([^\n]*)/gi;
+export function workOrderRefs(record) {
+  const named = [...String(record?.description ?? "").matchAll(WO_REF_RE)].map((match) => partKey(match[1])).filter(Boolean);
+  if (!named.length) return [];
+  return (record?.partNumbers || []).filter((partNumber) => {
+    const key = partKey(partNumber);
+    return Boolean(key) && named.includes(key);
+  });
+}
+
+// How many different part numbers a set of lines names.
+export function partCount(records) {
+  const parts = new Set();
+  for (const record of records || []) for (const partNumber of record.partNumbers || []) parts.add(partKey(partNumber));
+  return parts.size;
+}
+
 // Every line that names a part number, by part number. Built once per export.
 export function buildPartIndex(records) {
   const index = new Map();

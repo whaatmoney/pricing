@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;450;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261228e">
+  <link rel="stylesheet" href="./styles.css?v=20261228f">
 </head>
 <body class="no-data">
   <a class="skip-link" href="#main">Skip to part memory</a>
@@ -160,6 +160,7 @@
               <div class="list-head" aria-live="polite">
                 <h2 class="list-title" id="resultsTitle"><span id="filterMatchCount">— lines</span></h2>
                 <span class="list-note" id="resultCount"></span>
+                <button class="text-button list-height" id="listHeightBtn" type="button" aria-pressed="false">Show more lines</button>
                 <div class="menu" id="columnsMenu">
                   <button class="button button-ghost button-compact" id="columnsBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="columnsPop" data-icon="columns"><span>Columns</span></button>
                   <div class="menu-pop" id="columnsPop" role="menu" aria-label="Show or hide columns" hidden>
@@ -231,11 +232,12 @@
                   <div class="stat-row"><dt>Priced sample</dt><dd id="sPriced">—</dd><button class="stat-copy" type="button" data-copy-stat="sPriced" data-icon="copy" aria-label="Copy priced sample" title="Copy priced sample"></button></div>
                   <div class="stat-row"><dt>Matching lines</dt><dd id="sMatches">—</dd><button class="stat-copy" type="button" data-copy-stat="sMatches" data-icon="copy" aria-label="Copy matching line count" title="Copy matching line count"></button></div>
                 </dl>
+                <button class="text-button" id="partHistoryBtn" type="button" hidden></button>
                 <button class="text-button" id="reviewEvidenceBtn" type="button">Review contributing lines</button>
               </article>
 
               <aside class="scope-panel" aria-labelledby="scopeTitle">
-                <h3 id="scopeTitle">What produced this range</h3>
+                <h3 id="scopeTitle">These lines are</h3>
                 <p class="scope-summary" id="scopeSummary">All customers · No P/N · No spec</p>
                 <strong class="scope-count" id="scopeCount">— lines</strong>
                 <p class="scope-help">Change the search or any filter and the range updates immediately.</p>
@@ -270,6 +272,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="./vendor/xlsx.full.min.js"></script>
-  <script type="module" src="./app.js?v=20261228e"></script>
+  <script type="module" src="./app.js?v=20261228f"></script>
 </body>
 </html>

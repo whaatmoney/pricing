@@ -3,8 +3,8 @@
 //
 // Run it in the browser on the loaded page. Open the console and paste this file, or load it:
 //   await import("./page-check.js").then((m) => m.pageCheck())
-// The first-screen rules apply on a screen wide enough for the list and record side by side (over
-// 1160 pixels). Narrower, the record sits under the list and only the general rules are judged.
+// The first-screen rules apply on a window over 1160 pixels wide. The record sits beside the list
+// from 1,800 pixels and under it below that; under 1,160 only the general rules are judged.
 // It reads the page and clicks nothing. It returns { pass, viewport, record, checks }, one entry per rule.
 export function pageCheck() {
   const checks = [];
@@ -29,7 +29,9 @@ export function pageCheck() {
   const whole = rows.filter((row) => box(row).top >= frame.top + head - 1 && box(row).bottom <= Math.min(frame.bottom, view.height) + 1);
   if (rows.length) {
     if (wide) check("the first line is near the top", box(rows[0]).top - wrap.scrollTop < 300 || wrap.scrollTop > 0, `first row at ${Math.round(box(rows[0]).top)}`);
-    check("the list shows whole rows on the first screen", whole.length >= Math.min(rows.length, wide ? 5 : 2), `${whole.length} of ${rows.length}`);
+    // Under the list, an open record is the subject and the list steps back to a few lines on purpose.
+    const steppedBack = window.innerWidth < 1800 && $("referenceWorkspace").classList.contains("has-record") && !$("referenceWorkspace").classList.contains("list-tall");
+    check("the list shows whole rows on the first screen", whole.length >= Math.min(rows.length, steppedBack || !wide ? 2 : 5), `${whole.length} of ${rows.length}`);
     const selected = document.querySelector(".reference-row.selected");
     // With nothing searched or filtered, no line is opened and the record says how to begin.
     const asked = Boolean($("q").value.trim() || $("customer").value || $("pn").value.trim() || $("process").value.trim() || $("dateFrom").value || $("dateTo").value || !$("showZero").checked);
@@ -84,7 +86,7 @@ export function pageCheck() {
     check("a tile is never empty", tiles.every((tile) => tile.querySelector("strong")?.textContent.trim() && !/^[—-]$/.test(tile.querySelector("strong").textContent.trim())));
     const blocks = [...document.querySelectorAll(".record-block")];
     const order = blocks.map((block) => block.dataset.block);
-    const story = ["order", "customer", "part", "ran", "history", "further"].filter((key) => order.includes(key));
+    const story = ["order", "viva", "customer", "part", "ran", "history"].filter((key) => order.includes(key));
     check("the record reads in story order", order.join() === story.join(), order.join(" > "));
     if (wide) check("the record starts with what the order asked for", blocks[0] && box(blocks[0]).top < view.height, blocks[0] ? `first block at ${Math.round(box(blocks[0]).top)}` : "no blocks");
     if (wide) {
@@ -95,7 +97,12 @@ export function pageCheck() {
 
   // The housekeeping is out of the way until it is asked for.
   check("the menu is closed until asked for", $("appMenuPop").hidden, "");
-  if (wide && $("qualityDetails").hidden && $("advancedFilters").hidden && !$("pricingAnalysis").open) {
+  // On a wide monitor (1,800 pixels and up) the record is beside the list, the page is one
+  // screen and only the panes scroll. Below that the record sits under the list at full width
+  // and the page scrolls instead.
+  const beside = window.innerWidth >= 1800;
+  if (!beside && wide && rows.length) check("under the list the record uses the width", box($("recordPane")).width >= view.width * .8, `${Math.round(box($("recordPane")).width)} of ${view.width}`);
+  if (beside && $("qualityDetails").hidden && $("advancedFilters").hidden && !$("pricingAnalysis").open) {
     check("the whole page fits one screen", document.documentElement.scrollHeight <= view.height + 2, `${document.documentElement.scrollHeight} in ${view.height}`);
     const prices = box(document.querySelector(".pricing-analysis > summary"));
     check("price history is one closed bar at the bottom", prices && prices.bottom <= view.height + 2, prices ? `ends at ${Math.round(prices.bottom)}` : "missing");

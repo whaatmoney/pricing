@@ -73,7 +73,7 @@ test("the record is written in story order", () => {
   assert.notEqual(start, -1);
   const body = app.slice(start, app.indexOf("\n}\n", start));
   const blocks = [...body.matchAll(/block\("(\w+)", "([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(blocks, ["order", "customer", "part", "ran", "history", "further"]);
+  assert.deepEqual(blocks, ["order", "viva", "customer", "part", "ran", "history"]);
 });
 
 test("the housekeeping stays in the menu and the import check stays closed", () => {
@@ -101,4 +101,77 @@ test("a customer note shows its own words, without the ledger's fact number, dat
   const drawn = app.slice(start, app.indexOf("\nfunction ", start + 10));
   assert.ok(start > 0 && drawn.includes("fact.text"));
   for (const field of ["fact.id", "fact.date", "fact.source"]) assert.ok(!drawn.includes(field), field);
+});
+
+test("customer notes are laid out by job step, with one count and nothing folded but the end user", () => {
+  const start = app.indexOf("function renderRecordCustomerNotes");
+  const drawn = app.slice(start, app.indexOf("\nfunction ", start + 10));
+  // The headings and the chips come from one sorting, and a chip shows its heading's own notes,
+  // so a chip's count, its heading and what it shows cannot disagree.
+  assert.ok(drawn.includes("notesByTopic(customer.groups") && drawn.includes("notesByTopic(endUser.facts)"));
+  assert.ok(drawn.includes("chip(item.key, item.short, item.facts.length)") && drawn.includes("topic(picked.label, picked.facts)"));
+  // The list is drawn whole unless a step was chosen on this same work order.
+  assert.ok(drawn.includes('draw("");') && drawn.includes("state.notesStep.wo !== record.wo"));
+  assert.ok(/chip\(""\s*,\s*"All"/.test(drawn));
+  // A chip is a real button that says whether it is on.
+  assert.ok(drawn.includes('button.type = "button"') && drawn.includes("aria-pressed"));
+  // Only the end user's notes are folded: a contact note can carry an instruction.
+  assert.equal(drawn.split('"details"').length - 1, 1);
+  assert.ok(drawn.includes("record-notes-enduser"));
+  // One kind of dot: the page does not rank a note by how the ledger filed it.
+  assert.ok(!drawn.includes("is-requirement") && !css.includes("is-requirement"));
+  for (const name of ["record-notes-chips", "record-notes-chip", "record-notes-topic", "record-notes-count"]) assert.ok(css.includes(`.${name}`), name);
+});
+
+test("the price panel offers no median across different parts, and no chart without a trend", () => {
+  // Lines for different parts have no price in common.
+  assert.match(app, /const mixed = state\.mixedParts = parts > 1 \? parts : 0;/);
+  assert.match(app, /mixed \? "More than one part" : broad \? "Every part and customer" : "Pricing reference range"/);
+  assert.match(app, /mixed \|\| broad \? "No single price"/);
+  assert.match(app, /const trend = !state\.mixedParts && !state\.broadPrices && points\.length >= 3;/);
+  // A list that holds only some of a part's work orders speaks for the list, not for the part.
+  assert.match(app, /partial \? "Price in this list" : current \? "Current price"/);
+  assert.match(app, /allVisits > hereVisits \? \{ all: allVisits, here: hereVisits \} : null/);
+  assert.match(html, /id="partHistoryBtn"/);
+  // A fee item line that names no part is hidden with the other fee lines, before anything counts it.
+  assert.ok(app.indexOf("isFeeItemLine(record)) record.isCharge = true;") < app.indexOf("state.partIndex = buildPartIndex("));
+});
+
+test("on a narrow window the list steps back while a record is open", () => {
+  assert.match(html, /id="listHeightBtn"/);
+  assert.match(css, /\.reference-workspace\.has-record:not\(\.list-tall\) \.table-wrap \{ max-height: 190px; \}/);
+  assert.match(app, /classList\.toggle\("has-record", Boolean\(record\)\)/);
+});
+
+
+test("the page has one shape for each window width, whatever was searched", () => {
+  // Nothing switches the layout on how many lines matched.
+  assert.doesNotMatch(app, /short-list/);
+  assert.doesNotMatch(css, /short-list/);
+  assert.match(css, /@media \(max-width: 1799px\) \{\n  \.reference-workspace \{ height: auto; grid-template-columns: minmax\(0, 1fr\); \}/);
+  // Opening the price bar brings what it opens into view.
+  assert.match(app, /panel\.open && panel\.getBoundingClientRect\(\)\.top > window\.innerHeight \* \.4\) panel\.scrollIntoView/);
+});
+
+test("the page says where you are", () => {
+  // A link that changes the list shows the list.
+  assert.match(app, /overflowY === "visible"\) window\.scrollTo\(\{ top: 0, behavior: "smooth" \}\)/);
+  // A line with no part number is named by its description in the record's sub-line.
+  assert.match(app, /else \{\n    \/\/ A line with no part number is named by its description/);
+  // The price panel names only the filters that are set, and says plainly when nothing is priced.
+  assert.doesNotMatch(app, /"No P\/N"|"No spec"|No positive-priced lines/);
+  assert.match(app, /None of the lines in this list has a price\./);
+});
+
+test("the record carries no builder's notes and says a date once", () => {
+  assert.doesNotMatch(app, /of the export\.`\)/);
+  assert.match(app, /asOf && !stale \? ` through \$\{formatDate\(asOf\)\}` : ""/);
+  assert.match(app, /row\("Search for", chips\), row\("In group", groups, exactChip\)/);
+});
+
+test("a WO REF stays on the record under its own name, out of the part numbers", () => {
+  assert.match(app, /record\.refs = workOrderRefs\(record\)/);
+  assert.match(app, /record\.partNumbers = record\.partNumbers\.filter\(\(partNumber\) => !record\.refs\.includes\(partNumber\)\)/);
+  assert.match(app, /text\("WO REF "\), mono\(record\.refs\.join\(", "\)\)/);
+  assert.match(app, /label: `WO REF \$\{ref\}`/);
 });

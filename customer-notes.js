@@ -145,6 +145,81 @@ function findCustomer(index, value) {
   return index.matched.get(`${key}|${form}`) || null;
 }
 
+// Where in a job a note matters. The ledger files a note by kind (requirement, terms, contact,
+// note), which is how the ledger is kept; a person working a job looks by the step they are on.
+// The order here is the order a job runs, and the order the page lists the steps in.
+export const NOTE_TOPICS = [
+  { key: "order", label: "Order and contract review", short: "Order" },
+  { key: "receive", label: "Receiving", short: "Receiving" },
+  { key: "clean", label: "Cleaning and inspection", short: "Cleaning" },
+  { key: "pack", label: "Packaging and labels", short: "Packaging" },
+  { key: "paper", label: "Certs and paperwork", short: "Paperwork" },
+  { key: "ship", label: "Shipping", short: "Shipping" },
+  { key: "bill", label: "Billing", short: "Billing" },
+  { key: "problem", label: "Damage, NCRs and scrap", short: "Problems" },
+  { key: "general", label: "General", short: "General" },
+  { key: "people", label: "Contacts", short: "Contacts" },
+];
+
+// The words that place a note. A note is read, never reworded: these only decide which heading
+// it sits under.
+const TOPIC_WORDS = [
+  ["bill", /\b(invoic\w*|accounts payable|ap (invoices?|email|address)|pay(s|ing|ment|ments)?|paid|net \d+|credit|cod|prepa(y|ys|id|yment)|tax\w*|w-?9|remit\w*|bill(s|ed|ing|able)?|charg(e|es|ed)|card on file)\b/g],
+  ["problem", /\b(ncrs?|nonconform\w*|non-conform\w*|scrap\w*|sdrs?|mrb|rejects?|rejected|rejection|damag\w*|short counts?|shortages?|discrepan\w*|rework\w*|fail(s|ed|ure|ures)?|hard stop|escalat\w*|corrective actions?|complaints?|anomaly|extras)\b/g],
+  ["receive", /\b(receiving|as received|received condition|incoming inspection)\b/g],
+  ["paper", /\b(certs?|certif(y|ies|icate|icates|ication|ications)|cocs?|cofcs?|c of c|cfc|test (reports?|notes)|lab (test )?(notes|forms?)|pack(ing)? slips?|slips?|paperwork|signed|serial numbers?|photos?|pictures?|data packages?|lot[- ]trac\w+|records? (are|is) retained|forms?)\b/g],
+  ["pack", /\b(packag\w*|pack(ed|ing)?|bag\w*|labels?|label(ed|ing)|tags?|tagg\w+|totes?|box(es|ed|ing)?|bubble|seal(ed|ing)|nitrogen|purg\w+|caps?|capp\w+|covers?|wrap\w*|bulk|individually|foam|tape|crat\w+|pallet\w*|desiccant|poly|nylon)\b/g],
+  ["order", /\b(acknowledg\w*|portal|promise dates?|quot(e|es|ed|ing)|rfqs?|pric(e|es|ed|ing)|revised po|po numbers?|scr|contract review|travelers?|routers?|lead times?|turn(around)?|business days?|lines per day|expedit\w+|blanket|purchase orders?|pos? (must|arrive|description|quantity|call|calls)|open order|special instructions|nadcap|approved (supplier|special processor)\w*|fees?|sow|statement of work)\b/g],
+  ["ship", /\b(ship\w*|fedex|ups|dhl|freight|pick ?ups?|trucks?|flatbed|deliver\w*|carriers?|courier|will[- ]call|fob|overnight|dock|drivers?|drop[- ]?offs?|tracking|asns?)\b/g],
+  ["clean", /\b(class \d|level \d+\w*|wip(e|es|ed|ing)|nvr|particle\w*|particulate|rins\w+|bak(e|es|ed|ing)|passivat\w+|ultrasonic\w*|submerge\w*|solvents?|acetone|ipa|cleanroom|inspect\w*|rejectable|acceptable|scratch\w*|digs?|white light|black[- ]?light|uv|tests?|testing|hydro\w*|visual\w*|fai|sampl\w+|oxygen|lox|hydrocarbon\w*|dr(y|ied|ying)|flush\w*|disassembl\w+|reassembl\w+|esd|gloves?|techs?|magnification|pre-?clean)\b/g],
+];
+// Words too common to place a note against a more telling one. Each decides only when nothing
+// above has: a cleaning shop's notes say "clean" everywhere, and most mention a PO.
+const LAST_RESORT = [["clean", /\bclean\w*\b/], ["order", /\bpos?\b/]];
+// Paperwork named with a cleaning or packing word: a "test report" is not a test, a "pack slip"
+// is not packaging. These count for paperwork only.
+const PAPER_NAMES = /\b(test (reports?|notes)|lab (test )?(notes|forms?)|pack(ing)? slips?)\b/g;
+
+// The steps a note's words name, the one it is listed under first. A contact is always under
+// Contacts. A note no word places goes under General, so nothing is left out.
+export function noteTopics(fact) {
+  if (!fact) return [];
+  if (fact.kind === "contact") return ["people"];
+  const words = text(fact.text).toLowerCase();
+  const rest = words.replace(PAPER_NAMES, " ");
+  const found = [];
+  for (const [key, pattern] of TOPIC_WORDS) {
+    const source = key === "paper" ? words : rest;
+    const matches = [...source.matchAll(pattern)];
+    // "form" and "forms" are one word here, not two.
+    const hits = new Set(matches.map((match) => match[0].replace(/s$/, ""))).size;
+    if (hits) found.push({ key, hits, at: matches[0].index });
+  }
+  if (!found.length) return [LAST_RESORT.find(([, pattern]) => pattern.test(words))?.[0] || "general"];
+  // The step a note names with the most words comes first. On a tie, a note about money is a
+  // billing note, and otherwise the step it names first in the sentence wins.
+  const money = (item) => (item.key === "bill" ? 1 : 0);
+  return found.sort((a, b) => b.hits - a.hits || money(b) - money(a) || a.at - b.at).map((item) => item.key);
+}
+
+// Notes under the heading each belongs to, in the order a job runs. Each note appears once, and
+// only a heading with a note under it is returned. Within a heading a requirement comes before a
+// term, and a term before a plain note.
+export function notesByTopic(facts) {
+  const rank = (fact) => KINDS.indexOf(fact.kind);
+  const placed = (facts || []).map((fact) => ({ fact, key: noteTopics(fact)[0] }));
+  return NOTE_TOPICS.map((topic) => ({
+    ...topic,
+    facts: placed.filter((item) => item.key === topic.key).map((item) => item.fact).sort((a, b) => rank(a) - rank(b)),
+  })).filter((topic) => topic.facts.length);
+}
+
+// The same words filed twice in the ledger are one note to the person reading.
+function distinct(facts) {
+  const seen = new Set();
+  return facts.filter((fact) => { const key = fact.text.toLowerCase().replace(/\s+/g, " "); if (seen.has(key)) return false; seen.add(key); return true; });
+}
+
 function grouped(facts) {
   return KINDS.map((kind) => ({ kind, label: KIND_LABELS[kind], facts: facts.filter((fact) => fact.kind === kind) })).filter((group) => group.facts.length);
 }
@@ -164,8 +239,8 @@ export function customerNotesFor(record, index) {
     name: own.customer.name,
     matchedFrom: own.matchedFrom,
     confirmed: own.confirmed,
-    groups: grouped(own.customer.facts),
-    count: own.customer.facts.length,
+    groups: grouped(distinct(own.customer.facts)),
+    count: distinct(own.customer.facts).length,
   };
   let endUser = null;
   const key = customerKey(record.endUser);
@@ -174,7 +249,7 @@ export function customerNotesFor(record, index) {
     // An unconfirmed match is shown for the line's own customer, where the page says so beside
     // it. For an end user there is no room to say it, so only a settled name joins.
     if (hit && hit.confirmed && hit.customer !== own?.customer) {
-      const facts = hit.customer.facts.filter((fact) => fact.kind === "requirement");
+      const facts = distinct(hit.customer.facts).filter((fact) => fact.kind === "requirement");
       if (facts.length) endUser = { name: hit.customer.name, facts };
     }
   }
