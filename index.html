@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;450;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261218a">
+  <link rel="stylesheet" href="./styles.css?v=20261228c">
 </head>
 <body class="no-data">
   <a class="skip-link" href="#main">Skip to part memory</a>
@@ -23,12 +23,33 @@
         <strong>Part Memory</strong>
       </span>
     </a>
+    <div class="header-search" role="search">
+      <label class="sr-only" for="q">Search every line</label>
+      <span class="input-chip input-search" id="qChip"><input id="q" type="search" placeholder="Part number, work order, customer or spec" autocomplete="off"></span>
+    </div>
     <div class="header-actions">
       <div class="source-summary" id="sourceSummary" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
         <span>No file loaded</span>
       </div>
-      <div class="theme-control" id="themeControl" role="radiogroup" aria-label="Color theme"></div>
+      <div class="menu" id="appMenu">
+        <button class="header-button" id="appMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="appMenuPop">Menu</button>
+        <div class="menu-pop app-menu-pop" id="appMenuPop" hidden>
+          <div class="app-menu-actions">
+            <button class="button button-ghost" id="exportBtn" type="button" disabled data-icon="download">Export filtered lines</button>
+            <button class="button button-ghost" id="copyBtn" type="button" disabled data-icon="copy">Copy pricing summary</button>
+            <button class="button button-ghost" id="reloadBtn" type="button" data-icon="upload">Load new file</button>
+            <button class="button button-ghost needs-data" id="qualityToggle" type="button" aria-expanded="false" aria-controls="qualityDetails" data-icon="check">Import check</button>
+          </div>
+          <p class="menu-title needs-data">Rows</p>
+          <div class="segmented needs-data" id="densityControl" role="radiogroup" aria-label="Row density">
+            <button type="button" data-density="comfortable" role="radio" aria-checked="true">Comfortable</button>
+            <button type="button" data-density="compact" role="radio" aria-checked="false">Compact</button>
+          </div>
+          <p class="menu-title">Theme</p>
+          <div class="theme-control" id="themeControl" role="radiogroup" aria-label="Color theme"></div>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -61,36 +82,20 @@
 
     <section class="workspace" aria-label="Part memory workspace">
       <div class="workspace-inner">
-        <section class="import-receipt" aria-labelledby="qualityTitle">
-          <div class="receipt-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
-          </div>
-          <div class="receipt-copy">
-            <p class="eyebrow"><span class="step" aria-hidden="true">01</span>Verify</p>
+        <section class="import-check" id="qualityDetails" aria-labelledby="qualityTitle" hidden>
+          <div class="import-check-head">
             <h2 id="qualityTitle">Import verified</h2>
             <p id="importReceiptSummary">The workbook passed required column checks.</p>
+            <button class="button button-ghost button-compact" id="qualityClose" type="button" data-icon="close">Close</button>
           </div>
-          <button class="button button-ghost button-compact" id="qualityToggle" type="button" aria-expanded="false" aria-controls="qualityDetails" data-icon="chevron-down">View details</button>
-          <div class="quality-details" id="qualityDetails" hidden>
-            <div class="quality-grid" id="qualityGrid"></div>
-            <ul class="warning-list" id="warningList"></ul>
-          </div>
+          <div class="quality-grid" id="qualityGrid"></div>
+          <ul class="warning-list" id="warningList"></ul>
         </section>
 
-        <section class="filters-panel" aria-labelledby="filtersTitle">
-          <div class="filters-heading">
-            <p class="eyebrow"><span class="step" aria-hidden="true">02</span>Define scope</p>
-            <h2 id="filtersTitle">Find previous line items</h2>
-          </div>
-
-          <div class="field search-field">
-            <label for="q">Search anything</label>
-            <span class="input-chip input-search" id="qChip"><input id="q" type="search" placeholder="Description, P/N, customer, spec, router form, work order…" autocomplete="off"></span>
-          </div>
-
-          <div class="toolbar toolbar-primary" aria-label="Primary price history filters">
-            <div class="field">
-              <label for="customerBtn">Customer</label>
+        <section class="scope-bar" aria-label="Narrow the lines">
+          <div class="scope-fields">
+            <div class="field field-customer">
+              <label class="sr-only" for="customerBtn">Customer</label>
               <div class="combo" id="customerCombo">
                 <button type="button" class="combo-trigger" id="customerBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="customerList">
                   <span class="combo-value" id="customerLabel">All customers</span>
@@ -104,34 +109,17 @@
               </div>
             </div>
             <div class="field">
-              <label for="pn">Customer P/N</label>
-              <span class="input-chip" id="pnChip"><input id="pn" type="search" placeholder="Contains part number" autocomplete="off"></span>
+              <label class="sr-only" for="pn">Customer part number</label>
+              <span class="input-chip" id="pnChip"><input id="pn" type="search" placeholder="Part number contains" autocomplete="off"></span>
             </div>
             <div class="field">
-              <label for="process">Process or specification</label>
-              <span class="input-chip" id="processChip"><input id="process" type="search" placeholder="AMS2700, CC1246…" autocomplete="off"></span>
+              <label class="sr-only" for="process">Process or specification</label>
+              <span class="input-chip" id="processChip"><input id="process" type="search" placeholder="Process or spec" autocomplete="off"></span>
             </div>
-          </div>
-
-          <div class="filter-heading-actions">
             <button class="button button-ghost button-compact" id="advancedFiltersToggle" type="button" aria-expanded="false" aria-controls="advancedFilters" data-icon="plus">More filters</button>
             <button class="button button-ghost button-compact" id="clearBtn" type="button" disabled data-icon="close">Clear</button>
           </div>
-
-          <div class="filter-feedback" aria-live="polite">
-            <strong id="filterMatchCount">— lines match</strong>
-            <div class="filter-chips" id="filterChips" aria-label="Active filters"></div>
-          </div>
-
-          <div class="quick-specs" id="quickSpecs" aria-label="Common specification filters">
-            <span>Quick specs</span>
-            <button type="button" data-quick-spec="IEST-STD-CC1246">IEST-STD-CC1246</button>
-            <button type="button" data-quick-spec="AMS2700">AMS2700</button>
-            <button type="button" data-quick-spec="SPX-00006876">SPX-00006876</button>
-            <button type="button" data-quick-spec="ASTM A967">ASTM A967</button>
-            <button type="button" data-quick-spec="CMSP-02292">CMSP-02292</button>
-            <button type="button" data-quick-spec="ER9301-9">ER9301-9</button>
-          </div>
+          <div class="filter-chips" id="filterChips" aria-label="Active filters"></div>
 
           <div class="advanced-filters" id="advancedFilters" hidden>
             <div class="toolbar toolbar-secondary">
@@ -154,97 +142,90 @@
                 <input id="hideFees" type="checkbox" checked hidden>
               </div>
             </div>
+            <div class="quick-specs" id="quickSpecs" aria-label="Common specification filters">
+              <span>Quick specs</span>
+              <button type="button" data-quick-spec="IEST-STD-CC1246">IEST-STD-CC1246</button>
+              <button type="button" data-quick-spec="AMS2700">AMS2700</button>
+              <button type="button" data-quick-spec="SPX-00006876">SPX-00006876</button>
+              <button type="button" data-quick-spec="ASTM A967">ASTM A967</button>
+              <button type="button" data-quick-spec="CMSP-02292">CMSP-02292</button>
+              <button type="button" data-quick-spec="ER9301-9">ER9301-9</button>
+            </div>
           </div>
-        </section>
-
-        <section class="pricing-strip" id="contextBar" aria-labelledby="pricingStripTitle">
-          <div class="pricing-strip-title">
-            <p class="eyebrow"><span class="step" aria-hidden="true">03</span>Pricing history</p>
-            <h2 id="pricingStripTitle"><span id="contextScope">All line items</span></h2>
-            <span class="scope-inline-count" id="contextCount">— lines</span>
-          </div>
-          <div class="pricing-strip-stats" aria-live="polite">
-            <div class="stat-tile stat-tile-lead"><span id="contextLeadLabel">Median</span><strong id="contextLead">—</strong></div>
-            <div class="stat-tile"><span id="pRangeLabel">P25–P75</span><strong id="pRange">—</strong></div>
-            <div class="stat-tile" id="pLatestWrap"><span id="pLatestLabel">Latest</span><strong id="pLatest">—</strong></div>
-            <div class="stat-tile"><span>Latest record</span><strong id="pRecency">—</strong></div>
-            <div class="stat-tile"><span>Priced lines</span><strong id="pPriced">—</strong></div>
-          </div>
-          <button class="button button-ghost button-compact" id="pricingJumpBtn" type="button" data-icon="trend">View trend</button>
         </section>
 
         <section class="results" id="results" aria-labelledby="resultsTitle">
-          <div class="section-heading results-heading">
-            <div>
-              <p class="eyebrow"><span class="step" aria-hidden="true">04</span>Reference</p>
-              <h2 id="resultsTitle">Complete line item history</h2>
-            </div>
-            <div class="action-buttons">
-              <button class="button button-ghost" id="reloadBtn" type="button" data-icon="upload">Load new file</button>
-              <button class="button" id="copyBtn" type="button" disabled data-icon="copy">Copy pricing summary</button>
-              <button class="button button-primary" id="exportBtn" type="button" disabled data-icon="download">Export filtered lines</button>
-            </div>
-          </div>
-          <div class="table-tools">
-            <p class="results-meta"><span id="resultCount"></span><span class="table-assurance">Select a row to inspect every exact source field and line break</span></p>
-            <div class="table-tools-controls">
-              <div class="segmented" id="densityControl" role="radiogroup" aria-label="Row density">
-                <button type="button" data-density="comfortable" role="radio" aria-checked="true">Comfortable</button>
-                <button type="button" data-density="compact" role="radio" aria-checked="false">Compact</button>
-              </div>
-              <div class="menu" id="columnsMenu">
-                <button class="button button-ghost button-compact" id="columnsBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="columnsPop" data-icon="columns"><span>Columns</span></button>
-                <div class="menu-pop" id="columnsPop" role="menu" aria-label="Show or hide columns" hidden>
-                  <p class="menu-title">Show columns</p>
-                  <div class="menu-list" id="columnsList"></div>
-                  <div class="menu-foot">
-                    <span>Drag a header edge to resize · double-click to reset</span>
-                    <button class="button button-ghost button-compact" id="columnsReset" type="button">Reset columns</button>
+          <div class="reference-workspace" id="referenceWorkspace">
+            <div class="list-pane">
+              <div class="list-head" aria-live="polite">
+                <h2 class="list-title" id="resultsTitle"><span id="filterMatchCount">— lines</span></h2>
+                <span class="list-note" id="resultCount"></span>
+                <div class="menu" id="columnsMenu">
+                  <button class="button button-ghost button-compact" id="columnsBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="columnsPop" data-icon="columns"><span>Columns</span></button>
+                  <div class="menu-pop" id="columnsPop" role="menu" aria-label="Show or hide columns" hidden>
+                    <p class="menu-title">Show columns</p>
+                    <div class="menu-list" id="columnsList"></div>
+                    <div class="menu-foot">
+                      <span>Drag a header edge to resize · double-click to reset</span>
+                      <button class="button button-ghost button-compact" id="columnsReset" type="button">Reset columns</button>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
-          <div class="reference-workspace" id="referenceWorkspace">
-            <div class="table-wrap" id="tableWrap">
-              <table class="history-table">
-                <thead><tr id="tableHead"></tr></thead>
-                <tbody id="tableBody"></tbody>
-              </table>
-            </div>
-            <div class="resize-handle resize-handle-x" data-resize="paneWidth" role="separator" aria-orientation="vertical" aria-label="Resize the source record pane. Drag, or use arrow keys. Double-click to reset." tabindex="0" title="Drag to resize · double-click to reset"><span aria-hidden="true"></span></div>
-            <aside class="record-pane" id="recordPane" aria-labelledby="recordPaneTitle">
-              <div class="record-pane-heading">
-                <div><p class="eyebrow">Exact source record</p><h3 id="recordPaneTitle">Select a line item</h3></div>
-                <span id="recordPaneMeta"></span>
+              <div class="search-note" id="searchNote" hidden></div>
+              <div class="customer-banner" id="customerBanner" hidden></div>
+              <div class="table-wrap" id="tableWrap">
+                <table class="history-table">
+                  <thead><tr id="tableHead"></tr></thead>
+                  <tbody id="tableBody"></tbody>
+                </table>
               </div>
-              <div class="record-pane-fields" id="recordPaneFields"></div>
-            </aside>
+            </div>
+            <div class="resize-handle resize-handle-x" data-resize="paneWidth" role="separator" aria-orientation="vertical" aria-label="Resize the record. Drag, or use arrow keys. Double-click to reset." tabindex="0" title="Drag to resize · double-click to reset"><span aria-hidden="true"></span></div>
+            <article class="record-pane" id="recordPane" aria-labelledby="recordPaneTitle">
+              <header class="record-head">
+                <h2 id="recordPaneTitle">Select a line</h2>
+                <p class="record-sub" id="recordPaneMeta"></p>
+              </header>
+              <div class="record-glance" id="recordGlance"></div>
+              <div class="record-body" id="recordPaneFields"></div>
+            </article>
           </div>
-          <div class="resize-handle resize-handle-y" data-resize="workspaceHeight" role="separator" aria-orientation="horizontal" aria-label="Resize the history table height. Drag, or use arrow keys. Double-click to reset." tabindex="0" title="Drag to resize · double-click to reset"><span aria-hidden="true"></span></div>
+          <div class="resize-handle resize-handle-y" data-resize="workspaceHeight" role="separator" aria-orientation="horizontal" aria-label="Resize the list and record height. Drag, or use arrow keys. Double-click to reset." tabindex="0" title="Drag to resize · double-click to reset"><span aria-hidden="true"></span></div>
         </section>
 
         <details class="pricing-analysis" id="pricingAnalysis">
           <summary>
             <span class="summary-caret" aria-hidden="true"></span>
-            <span class="summary-title"><small><span class="step" aria-hidden="true">05</span>Full pricing history</small><strong>Recommendation and trend</strong></span>
+            <span class="summary-title"><strong>Price history</strong></span>
             <span class="pricing-summary" id="pricingSummary">—</span>
           </summary>
           <div class="pricing-analysis-body">
+            <section class="pricing-strip" id="contextBar" aria-labelledby="pricingStripTitle">
+              <div class="pricing-strip-title">
+                <h2 id="pricingStripTitle"><span id="contextScope">All line items</span></h2>
+                <span class="scope-inline-count" id="contextCount">— lines</span>
+              </div>
+              <div class="pricing-strip-stats" aria-live="polite">
+                <div class="stat-tile stat-tile-lead"><span id="contextLeadLabel">Median</span><strong id="contextLead">—</strong></div>
+                <div class="stat-tile"><span id="pRangeLabel">Middle 50%</span><strong id="pRange">—</strong></div>
+                <div class="stat-tile" id="pLatestWrap"><span id="pLatestLabel">Latest</span><strong id="pLatest">—</strong></div>
+                <div class="stat-tile"><span>Latest record</span><strong id="pRecency">—</strong></div>
+                <div class="stat-tile"><span>Priced lines</span><strong id="pPriced">—</strong></div>
+              </div>
+            </section>
+
             <section class="decision-panel" id="decisionPanel" aria-labelledby="recommendationTitle">
               <article class="recommendation-main">
                 <div class="section-heading">
-                  <div>
-                    <p class="eyebrow">Decide</p>
-                    <h2 id="recommendationTitle">Pricing reference range</h2>
-                  </div>
+                  <h2 id="recommendationTitle">Pricing reference range</h2>
                   <span class="confidence" id="confidenceBadge" title="Unfiltered — all customers and parts.">No sample</span>
                 </div>
                 <div class="recommendation-price" id="recommendationRange">—</div>
                 <p class="recommendation-copy" id="recommendationCopy">Search, or pick a customer, part number, or process, to build a comparable set.</p>
                 <dl class="stat-rows" aria-label="Filtered price statistics">
                   <div class="stat-row"><dt>Median</dt><dd id="sMedian">—</dd><button class="stat-copy" type="button" data-copy-stat="sMedian" data-icon="copy" aria-label="Copy median" title="Copy median"></button></div>
-                  <div class="stat-row"><dt>P25–P75</dt><dd id="sRange">—</dd><button class="stat-copy" type="button" data-copy-stat="sRange" data-icon="copy" aria-label="Copy percentile range" title="Copy percentile range"></button></div>
+                  <div class="stat-row"><dt>Middle 50%</dt><dd id="sRange">—</dd><button class="stat-copy" type="button" data-copy-stat="sRange" data-icon="copy" aria-label="Copy the middle 50% range" title="Copy the middle 50% range"></button></div>
                   <div class="stat-row"><dt>Latest price</dt><dd id="sLatest">—</dd><button class="stat-copy" type="button" data-copy-stat="sLatest" data-icon="copy" aria-label="Copy latest price" title="Copy latest price"></button></div>
                   <div class="stat-row"><dt>Latest record</dt><dd id="sRecency">—</dd><button class="stat-copy" type="button" data-copy-stat="sRecency" data-icon="copy" aria-label="Copy latest record date" title="Copy latest record date"></button></div>
                   <div class="stat-row"><dt>Priced sample</dt><dd id="sPriced">—</dd><button class="stat-copy" type="button" data-copy-stat="sPriced" data-icon="copy" aria-label="Copy priced sample" title="Copy priced sample"></button></div>
@@ -254,22 +235,16 @@
               </article>
 
               <aside class="scope-panel" aria-labelledby="scopeTitle">
-                <div>
-                  <p class="eyebrow">Current scope</p>
-                  <h3 id="scopeTitle">What produced this range</h3>
-                </div>
+                <h3 id="scopeTitle">What produced this range</h3>
                 <p class="scope-summary" id="scopeSummary">All customers · No P/N · No spec</p>
                 <strong class="scope-count" id="scopeCount">— lines</strong>
-                <p class="scope-help">Change any filter above and the range updates immediately.</p>
+                <p class="scope-help">Change the search or any filter and the range updates immediately.</p>
               </aside>
             </section>
 
             <article class="chart-panel" aria-labelledby="chartTitle">
               <div class="section-heading">
-                <div>
-                  <p class="eyebrow">Understand</p>
-                  <h2 id="chartTitle">Price trend for the current scope</h2>
-                </div>
+                <h2 id="chartTitle">Price trend for these lines</h2>
                 <div class="chart-legend" aria-hidden="true">
                   <span class="legend-dot">Priced line</span>
                   <span class="legend-line">Rolling median</span>
@@ -295,6 +270,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="./vendor/xlsx.full.min.js"></script>
-  <script type="module" src="./app.js?v=20261218a"></script>
+  <script type="module" src="./app.js?v=20261228c"></script>
 </body>
 </html>

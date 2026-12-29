@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildPartIndex, foldText, listPreviews, partHistory, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "../../record-view.js";
+
+// Invented lines only: no real customer, part number or price.
+let row = 0;
+const line = (wo, date, partNumbers, price, customer = "ACME ORBITAL") => ({ sourceRow: ++row, wo, date, partNumbers, price, customer });
+
+test("part history is one row per work order, newest first", () => {
+  const records = [
+    line("1001", "2026-01-05", ["AB-100"], 9),
+    line("1002", "2026-03-10", ["AB-100"], 12),
+    line("1002", "2026-03-10", ["AB-100"], 12),
+    line("1002", "2026-03-11", ["AB-100"], 14),
+    line("1003", "2026-02-01", ["ZZ-9"], 50),
+  ];
+  const history = partHistory(buildPartIndex(records), "ab-100");
+  assert.equal(history.lines, 4);
+  assert.deepEqual(history.visits.map((visit) => visit.wo), ["1002", "1001"]);
+  assert.equal(history.visits[0].lines, 3);
+  assert.equal(history.visits[0].date, "2026-03-11");
+  assert.deepEqual([history.visits[0].priceMin, history.visits[0].priceMax], [12, 14]);
+  assert.equal(history.since, "2026-01-05");
+  assert.deepEqual([history.priceMin, history.priceMax], [9, 14]);
+});
+
+test("nine lot lines of one work order read as one visit", () => {
+  const records = Array.from({ length: 9 }, () => line("2001", "2026-06-01", ["LOT-7"], 18.5));
+  const history = partHistory(buildPartIndex(records), "LOT-7");
+  assert.equal(history.visits.length, 1);
+  assert.equal(history.visits[0].lines, 9);
+  assert.equal(history.visits[0].first, records[0]);
+});
+
+test("a part number is matched whatever its case, and an unknown one has no history", () => {
+  const index = buildPartIndex([line("3001", "2026-01-01", ["Mixed-Case-1"], 5)]);
+  assert.equal(partHistory(index, " MIXED-CASE-1 ").visits.length, 1);
+  assert.deepEqual(partHistory(index, "NOT-HERE").visits, []);
+  assert.equal(partHistory(index, "NOT-HERE").since, "");
+  assert.equal(partHistory(null, "ANY").lines, 0);
+});
+
+test("a line that names the same part twice is counted once", () => {
+  const index = buildPartIndex([line("3101", "2026-01-01", ["DUP-1", "dup-1"], 5)]);
+  assert.equal(partHistory(index, "DUP-1").lines, 1);
+});
+
+test("unpriced and undated lines are kept without inventing a price or a date", () => {
+  const records = [
+    line("4001", "", ["NP-1"], null),
+    line("4002", "2026-05-05", ["NP-1"], 0),
+    line("", "2026-04-04", ["NP-1"], 7),
+    line("", "2026-04-03", ["NP-1"], 8),
+  ];
+  const history = partHistory(buildPartIndex(records), "NP-1");
+  // Two lines with no work order cannot be called the same visit.
+  assert.equal(history.visits.length, 4);
+  assert.deepEqual(history.visits.map((visit) => visit.date), ["2026-05-05", "2026-04-04", "2026-04-03", ""]);
+  assert.equal(history.visits[0].priceMin, null);
+  assert.deepEqual([history.priceMin, history.priceMax], [7, 8]);
+  assert.equal(history.since, "2026-04-03");
+});
+
+test("a visit names every customer it was for", () => {
+  const records = [line("5001", "2026-01-01", ["SH-1"], 5, "ACME ORBITAL"), line("5001", "2026-01-01", ["SH-1"], 5, "BETA LAUNCH")];
+  assert.deepEqual(partHistory(buildPartIndex(records), "SH-1").visits[0].customers, ["ACME ORBITAL", "BETA LAUNCH"]);
+});
+
+test("a short instruction is shown whole", () => {
+  assert.deepEqual(foldText("Bag each part.\nLabel the bag."), { head: "Bag each part.\nLabel the bag.", folded: false, length: 29 });
+  assert.deepEqual(foldText(""), { head: "", folded: false, length: 0 });
+  assert.deepEqual(foldText(null), { head: "", folded: false, length: 0 });
+});
+
+test("a long instruction opens on its first lines and reports its full length", () => {
+  const text = Array.from({ length: 30 }, (_, index) => `${index + 1}) Clean and package step ${index + 1}.`).join("\n");
+  const fold = foldText(text);
+  assert.equal(fold.folded, true);
+  assert.equal(fold.length, text.length);
+  assert.equal(fold.head.split("\n").length, 8);
+  assert.ok(text.startsWith(fold.head));
+});
+
+test("one very long line is cut at a word, within the limit", () => {
+  const text = "word ".repeat(400).trim();
+  const fold = foldText(text);
+  assert.equal(fold.folded, true);
+  assert.ok(fold.head.length <= 560);
+  assert.ok(fold.head.endsWith("word"));
+  assert.ok(text.startsWith(fold.head));
+});
+
+test("a fold that would hide only a few characters is not made", () => {
+  const text = `${Array.from({ length: 8 }, (_, index) => `Line ${index + 1}`).join("\n")}\nEnd.`;
+  assert.equal(foldText(text).folded, false);
+  assert.equal(foldText(text).head, text);
+});
+
+test("router steps are counted across every segment", () => {
+  assert.equal(routerStepCount([{ steps: [{}, {}, {}] }, { steps: [{}] }]), 4);
+  assert.equal(routerStepCount([]), 0);
+  assert.equal(routerStepCount(undefined), 0);
+});
+
+test("a list is one customer's only when every line has that customer", () => {
+  assert.equal(singleCustomer([{ customer: "ACME ORBITAL" }, { customer: "ACME ORBITAL" }]), "ACME ORBITAL");
+  assert.equal(singleCustomer([{ customer: "ACME ORBITAL" }, { customer: "BETA LAUNCH" }]), "");
+  assert.equal(singleCustomer([{ customer: "ACME ORBITAL" }, { customer: "" }]), "");
+  assert.equal(singleCustomer([]), "");
+});
+
+test("work orders are counted once each, and blank ones not at all", () => {
+  assert.equal(workOrderCount([{ wo: "1001" }, { wo: "1001" }, { wo: "wo-2" }, { wo: "WO-2" }, { wo: "" }, {}]), 2);
+  assert.equal(workOrderCount([]), 0);
+});
+
+test("a typed work order number finds that work order apart from lines that only mention it", () => {
+  const records = [
+    { sourceRow: 1, wo: "290038" },
+    { sourceRow: 2, wo: "90038" },
+    { sourceRow: 3, wo: "90038" },
+    { sourceRow: 4, wo: "91001" },
+  ];
+  const found = typedWorkOrder(records, " 90038 ");
+  assert.equal(found.key, "90038");
+  assert.deepEqual(found.own.map((record) => record.sourceRow), [2, 3]);
+  assert.deepEqual(found.others.map((record) => record.sourceRow), [1, 4]);
+});
+
+test("a work order is matched with or without WO in front, in any case", () => {
+  assert.equal(workOrderKey(" wo 90015-21wa "), "90015-21WA");
+  assert.equal(workOrderKey("WO#90038"), "90038");
+  assert.equal(typedWorkOrder([{ sourceRow: 1, wo: "90015-21WA" }], "wo 90015-21wa").own.length, 1);
+});
+
+test("a search that is not a work order in the results is left alone", () => {
+  const records = [{ sourceRow: 1, wo: "90038" }];
+  assert.equal(typedWorkOrder(records, "3103"), null);
+  assert.equal(typedWorkOrder(records, "90038 seal"), null);
+  assert.equal(typedWorkOrder(records, ""), null);
+  assert.equal(typedWorkOrder([], "90038"), null);
+});
+
+test("lot lines of one work order show the line that tells them apart", () => {
+  const lot = (row, number) => ({ sourceRow: row, wo: "7001", description: `ITEM NO: AB-100\nSEAT, TEST\nDRAWING NO: AB-100 REV. 03\nLOT NO: ${number}` });
+  const previews = listPreviews([lot(1, "L-001"), lot(2, "L-002"), lot(3, "L-003")]);
+  assert.equal(previews.get(1), "ITEM NO: AB-100\nLOT\u00a0NO:\u00a0L-001");
+  assert.equal(previews.get(2), "ITEM NO: AB-100\nLOT\u00a0NO:\u00a0L-002");
+  assert.equal(previews.get(3), "ITEM NO: AB-100\nLOT\u00a0NO:\u00a0L-003");
+});
+
+test("lines that already differ, or stand alone, show their first two lines", () => {
+  const previews = listPreviews([
+    { sourceRow: 1, wo: "7002", description: "P/N: AB-1\n\nBRACKET\nNOTE A" },
+    { sourceRow: 2, wo: "7002", description: "P/N: AB-2\nBRACKET\nNOTE A" },
+    { sourceRow: 3, wo: "7003", description: "Tubes\n\n  \nCut to length" },
+    { sourceRow: 4, wo: "", description: "" },
+  ]);
+  assert.equal(previews.get(1), "P/N: AB-1\nBRACKET");
+  assert.equal(previews.get(2), "P/N: AB-2\nBRACKET");
+  assert.equal(previews.get(3), "Tubes\nCut to length");
+  assert.equal(previews.get(4), "");
+});
+
+test("identical lines of one work order keep their first two lines", () => {
+  const same = (row) => ({ sourceRow: row, wo: "7004", description: "P/N: AB-9\nCLAMP\nNOTE" });
+  const previews = listPreviews([same(1), same(2)]);
+  assert.equal(previews.get(1), "P/N: AB-9\nCLAMP");
+});
+
+test("lines of different work orders are never compared", () => {
+  const previews = listPreviews([
+    { sourceRow: 1, wo: "7005", description: "P/N: AB-9\nCLAMP\nLOT 1" },
+    { sourceRow: 2, wo: "7006", description: "P/N: AB-9\nCLAMP\nLOT 2" },
+  ]);
+  assert.equal(previews.get(1), "P/N: AB-9\nCLAMP");
+  assert.equal(previews.get(2), "P/N: AB-9\nCLAMP");
+});
+
+test("a typed number finds a work order stored with a suffix, and no shorter number does", () => {
+  const records = [
+    { sourceRow: 1, wo: "90072WA" },
+    { sourceRow: 2, wo: "90050" },
+    { sourceRow: 3, wo: "90050-RW" },
+    { sourceRow: 4, wo: "900729" },
+  ];
+  assert.deepEqual(typedWorkOrder(records, "90072").own.map((record) => record.sourceRow), [1]);
+  assert.deepEqual(typedWorkOrder(records, "90072").labels, ["90072WA"]);
+  assert.deepEqual(typedWorkOrder(records, "90050").labels, ["90050", "90050-RW"]);
+  assert.equal(typedWorkOrder(records, "4107"), null);
+  assert.equal(typedWorkOrder(records, "90072W"), null);
+  assert.deepEqual(typedWorkOrder(records, "90072wa").own.map((record) => record.sourceRow), [1]);
+});
+
+test("other lines that carry the typed number as their part number are counted as that part", () => {
+  const records = [
+    { sourceRow: 1, wo: "90024", partNumbers: ["AB-1"] },
+    { sourceRow: 2, wo: "50001", partNumbers: ["90024"] },
+    { sourceRow: 3, wo: "50002", partNumbers: ["90024", "ZZ-1"] },
+    { sourceRow: 4, wo: "50003", partNumbers: ["LOT-290024"] },
+  ];
+  const found = typedWorkOrder(records, "90024");
+  assert.equal(found.others.length, 3);
+  assert.equal(found.partLines, 2);
+  assert.equal(partNumberLines(records, ""), 0);
+  assert.equal(partNumberLines([{ sourceRow: 9 }], "90024"), 0);
+});

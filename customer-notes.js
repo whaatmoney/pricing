@@ -1,0 +1,171 @@
+// Customer notes for Part Memory. The ticket ledger keeps confirmed facts about each customer:
+// what it requires, its terms, its contacts. These join those facts to line items by customer
+// name, so whoever opens a line sees what that customer asks for beside what was typed on the
+// order. Kept apart from core.js on purpose: the pricing bot fingerprints core.js, and a change
+// there would reissue its price pages.
+
+const text = (value) => (value == null ? "" : String(value)).trim();
+
+// The four kinds of fact the ledger keeps, in the order the page lists them.
+export const KINDS = ["requirement", "terms", "contact", "note"];
+export const KIND_LABELS = { requirement: "Requirements", terms: "Terms", contact: "Contacts", note: "Notes" };
+
+// What identifies a customer: the letters and digits of its name, with "&" read as "AND", and the
+// company-form words at the end ("INC", "LLC", "CORP") set apart. "Acme Mfg, LLC" and "ACME MFG"
+// have the same key. Nothing looser than that joins: a name that only starts the same, or shares
+// a word, is a different customer until a person says otherwise (see `matches` below).
+//
+// The form is kept because two companies can differ in nothing else: "Acme Engineering Corp" and
+// "Acme Engineering LLC" are two customers. See buildCustomerNotesIndex for how it is used.
+const FORMS = { INC: "INC", INCORPORATED: "INC", LLC: "LLC", "L L C": "LLC", CORP: "CORP", CORPORATION: "CORP", CO: "CO", COMPANY: "CO", LTD: "LTD", LP: "LP" };
+const FORM = /(?: (?:INC|INCORPORATED|LLC|L L C|CORP|CORPORATION|CO|COMPANY|LTD|LP))+$/;
+export function customerName(value) {
+  const words = text(value).toUpperCase().replace(/&/g, " AND ").replace(/[^A-Z0-9]+/g, " ").trim();
+  const tail = (FORM.exec(words) || [""])[0];
+  const form = (tail.match(/L L C|[A-Z]+/g) || []).map((word) => FORMS[word]).join(" ");
+  return { key: words.slice(0, words.length - tail.length).replace(/ /g, ""), form };
+}
+export const customerKey = (value) => customerName(value).key;
+
+// An end-user cell that names nobody.
+const NOBODY = new Set(["NA", "NONE", "TBD", "UNKNOWN", "SAME", "SEEABOVE"]);
+
+// A date the page can print: YYYY-MM-DD that is a real calendar day, else blank.
+export function isoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const day = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value ? value : "";
+}
+
+const MAX_TEXT = 2000;
+const MAX_SOURCE = 200;
+
+// Only a fact the page can show is kept: a known kind and some text. Anything else in the file is
+// dropped rather than printed half-read.
+function usableFacts(list) {
+  const facts = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw !== "object" || !KINDS.includes(raw.kind)) continue;
+    const body = text(raw.text);
+    if (!body || body.length > MAX_TEXT) continue;
+    facts.push({
+      id: Number.isInteger(raw.id) && raw.id > 0 ? raw.id : null,
+      kind: raw.kind,
+      text: body,
+      date: isoDate(raw.date),
+      source: text(raw.source).slice(0, MAX_SOURCE),
+    });
+  }
+  return facts;
+}
+
+// file.customers: [{ name, facts: [{ id, kind, text, date, source }], matches: [{ name, confirmed }] }]
+// `name` is the customer as the ledger writes it. `matches` lists other names the export uses for
+// the same customer, each one a person's call: confirmed is true only once that person agreed.
+//
+// Ledger names with the same key are one customer, and their facts are shown together, as long as
+// they carry at most one company form between them ("Acme Mfg" and "Acme Mfg, LLC"). When two of
+// them carry different forms ("Corp" and "LLC") they are different companies: each keeps its own
+// facts, and a line joins only to the one whose form it has.
+// A match is the export's name in full, form included. It never takes a name some customer holds
+// as its own, and a name two different customers both list as a match joins to neither.
+export function buildCustomerNotesIndex(file) {
+  const groups = new Map();
+  let facts = 0;
+  const withMatches = [];
+  for (const raw of Array.isArray(file?.customers) ? file.customers : []) {
+    const name = text(raw?.name);
+    const { key, form } = customerName(name);
+    const list = usableFacts(raw?.facts);
+    if (!key || !list.length) continue;
+    facts += list.length;
+    if (!groups.has(key)) groups.set(key, []);
+    const customer = { name, form, facts: list };
+    groups.get(key).push(customer);
+    withMatches.push([customer, raw.matches]);
+  }
+  // own: key -> { one } when the names are one customer, or { byForm } when they are several.
+  const own = new Map();
+  const merged = new Map();
+  const customers = new Set();
+  for (const [key, list] of groups) {
+    const forms = new Set(list.map((customer) => customer.form).filter(Boolean));
+    const byForm = new Map();
+    for (const customer of list) {
+      const slot = forms.size > 1 ? customer.form : "";
+      const kept = byForm.get(slot);
+      if (kept) kept.facts.push(...customer.facts); else byForm.set(slot, { name: customer.name, facts: [...customer.facts] });
+      merged.set(customer, byForm.get(slot));
+    }
+    for (const customer of byForm.values()) customers.add(customer);
+    own.set(key, forms.size > 1 ? { byForm } : { one: byForm.get("") });
+  }
+  const matched = new Map();
+  const contested = new Set();
+  for (const [source, matches] of withMatches) {
+    const customer = merged.get(source);
+    for (const match of Array.isArray(matches) ? matches : []) {
+      const matchedFrom = text(match?.name);
+      const { key, form } = customerName(matchedFrom);
+      const full = `${key}|${form}`;
+      if (!key || own.has(key) || contested.has(full)) continue;
+      const other = matched.get(full);
+      if (other && other.customer !== customer) { matched.delete(full); contested.add(full); continue; }
+      matched.set(full, { customer, matchedFrom, confirmed: match.confirmed === true });
+    }
+  }
+  return { own, matched, customers: customers.size, facts };
+}
+
+// The ledger customer for a name as the export writes it: { customer, matchedFrom, confirmed }, or null.
+function findCustomer(index, value) {
+  const { key, form } = customerName(value);
+  if (!key) return null;
+  const group = index.own.get(key);
+  if (group) {
+    const customer = group.one || group.byForm.get(form);
+    return customer ? { customer, matchedFrom: "", confirmed: true } : null;
+  }
+  return index.matched.get(`${key}|${form}`) || null;
+}
+
+function grouped(facts) {
+  return KINDS.map((kind) => ({ kind, label: KIND_LABELS[kind], facts: facts.filter((fact) => fact.kind === kind) })).filter((group) => group.facts.length);
+}
+
+// What the ledger holds for one line item.
+//   customer  the line's own customer: { name, matchedFrom, confirmed, groups, count }, or null.
+//             matchedFrom is set when the join came from a listed match rather than the name
+//             itself, and confirmed says whether a person has agreed to that match.
+//   endUser   the line's end user, when it is a different customer with requirements on file:
+//             { name, facts }. Requirements only: an end user's terms and contacts belong to its
+//             own orders, not to its supplier's. Even these were recorded for the end user's own
+//             orders, so the page offers them as something to check, not as this order's rules.
+export function customerNotesFor(record, index) {
+  if (!record || !index) return { customer: null, endUser: null };
+  const own = findCustomer(index, record.customer);
+  const customer = own && {
+    name: own.customer.name,
+    matchedFrom: own.matchedFrom,
+    confirmed: own.confirmed,
+    groups: grouped(own.customer.facts),
+    count: own.customer.facts.length,
+  };
+  let endUser = null;
+  const key = customerKey(record.endUser);
+  if (key && !NOBODY.has(key)) {
+    const hit = findCustomer(index, record.endUser);
+    // An unconfirmed match is shown for the line's own customer, where the page says so beside
+    // it. For an end user there is no room to say it, so only a settled name joins.
+    if (hit && hit.confirmed && hit.customer !== own?.customer) {
+      const facts = hit.customer.facts.filter((fact) => fact.kind === "requirement");
+      if (facts.length) endUser = { name: hit.customer.name, facts };
+    }
+  }
+  return { customer, endUser };
+}
+
+// Where one fact came from, in a few words.
+export function factSource(fact, formatDate = (value) => value) {
+  return [fact.id ? `Fact ${fact.id}` : "", fact.date ? formatDate(fact.date) : "", fact.source].filter(Boolean).join(" · ");
+}
