@@ -126,19 +126,28 @@ test("customer notes are laid out by job step, with one count and nothing folded
 test("the price panel, its chart and the copied summary share one decision", () => {
   // One part is looked for only when something is searched, and by every part number a line names.
   assert.match(app, /const part = state\.pricePart = scoped \? pricedPart\(state\.filtered\) : null;/);
-  assert.match(app, /const view = state\.priceView = \{ \.\.\.priceScope\(\{ priced: stats\.priced, scoped, part, allVisits, hereVisits, samePrice \}\)/);
+  assert.match(app, /const scope = priceScope\(\{ priced: stats\.priced, scoped, part, allVisits, hereVisits, allPriced, herePriced, samePrice \}\);/);
+  assert.match(app, /const view = state\.priceView = \{\n    \.\.\.scope,/);
+  assert.match(app, /headline: priceHeadline\(scope, current, stats\),/);
   assert.doesNotMatch(app, /singlePartLabel/);
   // The rows, the large figure and the chart all read that decision.
   assert.match(app, /\$\(id\)\.closest\("\.stat-row"\)\.hidden = !view\.showMedian;/);
   assert.match(app, /\$\("sLatest"\)\.closest\("\.stat-row"\)\.hidden = !view\.showLatest;/);
-  assert.match(app, /\$\("recommendationRange"\)\.textContent = !view\.onePart\n    \? "No single price"/);
+  assert.match(app, /\$\("recommendationRange"\)\.textContent = headline \? figure : "No single price";/);
+  // Only a dated price for a whole part is called current.
+  assert.match(app, /part: current \? "Current price" : "Price in this list",/);
   assert.match(app, /const trend = Boolean\(state\.priceView\?\.trend\) && points\.length >= 3;/);
   // The chart panel is hidden or shown before anything returns, so an empty search leaves no old chart.
   const chart = app.slice(app.indexOf("function renderChart() {"));
   assert.ok(chart.indexOf('closest(".chart-panel").hidden = !trend;') < chart.indexOf("return clearCanvas(canvas);"));
   assert.doesNotMatch(chart.slice(0, chart.indexOf('closest(".chart-panel")')), /return clearCanvas/);
   // The part's work orders in the list are counted as its history counts them.
-  assert.match(app, /partHistory\(buildPartIndex\(state\.filtered\.filter\(\(record\) => !record\.isCharge && record\.partNumbers\.some\(\(partNumber\) => partKey\(partNumber\) === key\)\)\), part\.partNumber\)\.visits\.length/);
+  assert.match(app, /const allLines = part\?\.labeled \? partLines\(state\.partIndex\.get\(partKey\(part\.partNumber\)\), part\) : \[\];\n  const hereLines = partLines\(state\.filtered, part\);/);
+  assert.match(app, /const visitsIn = \(lines\) => \(lines\.length \? partHistory\(buildPartIndex\(lines\), part\.partNumber\)\.visits\.length : 0\);/);
+  // A price for part numbers named together is labeled with all of them.
+  assert.match(app, /const partNumber = part \? part\.label : "";/);
+  // Priced lines the list leaves out count too, even inside a work order the list does show.
+  assert.match(app, /const allPriced = allLines\.filter\(isPriced\)\.length;\n  const herePriced = hereLines\.filter\(isPriced\)\.length;/);
   assert.match(html, /id="partHistoryBtn"/);
   assert.match(app, /\$\("partHistoryBtn"\)\.hidden = view\.kind !== "partial";/);
   // A fee item line that names no part is hidden with the other fee lines, before anything counts it.
@@ -194,7 +203,9 @@ test("the copied pricing summary follows the panel", () => {
   assert.match(body, /\.\.\.\(view\.showMedian \? \[`Median:/);
   assert.match(body, /\.\.\.\(view\.showLatest \? \[`Latest:/);
   // A price that covers part of a part's history is not called its current price.
-  assert.match(body, /view\.kind === "part" \? "Current price" : "Price in this list"/);
+  assert.match(body, /const name = view\.kind === "part" && current \? "Current price" : headline\.low === headline\.high \? "Price in this list" : "Price range in this list";/);
+  // The figure the panel leads with is always copied, dated or not.
+  assert.match(body, /return \[\n    `\$\{name\}: \$\{figure\} \(\$\{basis\}\)`,/);
   const copy = app.slice(app.indexOf("async function copySummary("));
   assert.match(copy, /\.\.\.priceSummaryLines\(stats\)/);
   assert.doesNotMatch(copy.slice(0, copy.indexOf("clipboard")), /`Median:/);
