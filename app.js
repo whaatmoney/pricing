@@ -526,7 +526,9 @@ function customerKeydown(event) {
 // Any change to the search or filters opens the first matching line, so the record never shows
 // a line that has scrolled out of the list. keepSelection is for a jump made from the record.
 function applyFilters(options) {
-  if (!state.records.length) return;
+  // Nothing is loaded yet. A file that loaded with no usable lines still goes through, so the
+  // list, the record and the prices of the file before it are cleared.
+  if (!state.records.length && !state.file) return;
   // A new search or filter starts the record at its top, even when the same line stays first.
   if (options?.keepSelection !== true) { state.selectedRow = null; state.shownRow = null; }
   state.limit = PAGE_SIZE;

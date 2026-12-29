@@ -49,7 +49,13 @@ export function pageCheck() {
     const same = (stored) => stored === typed || (/^\d+$/.test(typed) && stored.startsWith(typed) && !/^\d/.test(stored.slice(typed.length)));
     // With the WO column hidden there is no cell to read, and both rules rest.
     if (!document.querySelector('.history-table thead th[data-field="wo"]')) { /* nothing to compare */ }
-    else if (typed && !/\s/.test(typed) && wos.some(same)) check("a typed work order opens that work order", selected && same(woOf(selected) || "") && same(wos[0]), `typed ${typed}, open ${woOf(selected)}, first row ${wos[0]}`);
+    else if (typed && !/\s/.test(typed) && wos.some(same)) {
+      // The typed work order always leads the list. The open line is its own, unless the person
+      // has asked to see the lines that only mention it and picked one of those.
+      const revealed = !$("searchNote").hidden && /^Hide/.test($("searchNote").querySelector("button")?.textContent.trim() || "");
+      check("a typed work order leads the list", same(wos[0]), `typed ${typed}, first row ${wos[0]}`);
+      check("a typed work order opens that work order", selected && (same(woOf(selected) || "") || revealed), `typed ${typed}, open ${woOf(selected)}`);
+    }
     // Five digits that are no work order in the list must be said, not left to look like one.
     else if (/^\d{5}$/.test(typed)) check("a number that is no work order says so", !$("searchNote").hidden && /^No work order|no lines under the filters/.test($("searchNote").textContent), $("searchNote").textContent);
     check("the open line is in view in the list", selected && box(selected).top >= frame.top + head - 1 && box(selected).bottom <= frame.bottom + 1, selected ? `row ${Math.round(box(selected).top)} to ${Math.round(box(selected).bottom)}, list ${Math.round(frame.top + head)} to ${Math.round(frame.bottom)}` : "none");
