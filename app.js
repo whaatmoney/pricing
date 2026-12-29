@@ -1,7 +1,7 @@
-import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
+import { buildDataset, calculateStats, csvCell, exportAgeDays, extractPartNumbers, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
-import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228d";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
+import { buildCustomerNotesIndex, customerNotesFor, notesByTopic } from "./customer-notes.js?v=20261228f";
+import { buildPartIndex, historyScope, foldText, isFeeItemLine, listPreviews, partHistory, partLines, priceHeadline, priceScope, pricedPart, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey, workOrderRefs } from "./record-view.js?v=20261228f";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -133,6 +133,12 @@ function bindEvents() {
     $("showZero").dispatchEvent(new Event("change"));
   });
   $("hideFees").addEventListener("change", applyFilters);
+  $("listHeightBtn").addEventListener("click", () => {
+    const tall = $("referenceWorkspace").classList.toggle("list-tall");
+    $("listHeightBtn").setAttribute("aria-pressed", String(tall));
+    $("listHeightBtn").textContent = tall ? "Show fewer lines" : "Show more lines";
+    revealSelectedRow();
+  });
   $("hideFeesChip").addEventListener("click", () => {
     $("hideFees").checked = !$("hideFees").checked;
     $("hideFees").dispatchEvent(new Event("change"));
@@ -146,7 +152,11 @@ function bindEvents() {
   $("qualityClose").addEventListener("click", () => toggleQuality(false));
   $("columnsReset").addEventListener("click", resetColumns);
   $("advancedFiltersToggle").addEventListener("click", toggleAdvancedFilters);
+  $("partHistoryBtn").addEventListener("click", () => { if (state.priceView?.scopeTo) openPriceHistory(state.priceView.scopeTo, state.selectedRow); });
   $("pricingAnalysis").addEventListener("toggle", () => {
+    // The bar sits at the foot of the screen, so what it opens is brought into view.
+    const panel = $("pricingAnalysis");
+    if (panel.open && panel.getBoundingClientRect().top > window.innerHeight * .4) panel.scrollIntoView({ behavior: "smooth", block: "start" });
     if ($("pricingAnalysis").open) requestAnimationFrame(renderChart);
   });
   $("reviewEvidenceBtn").addEventListener("click", () => $("results").scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -287,6 +297,16 @@ function showDataset(dataset, source) {
     renderColumnMenu();
     buildTableHead();
   }
+  // A line under a fee item that names no part is a charge too, however it is worded.
+  // The customer's work order reference identifies the part on the traveler, but it is not a
+  // second part number. It is kept on the line under its own name, out of the part numbers.
+  // This comes first: a fee line that carries only a reference names no part.
+  for (const record of dataset.records) {
+    if (record.refs) continue;
+    record.refs = workOrderRefs(record, extractPartNumbers);
+    if (record.refs.length) record.partNumbers = record.partNumbers.filter((partNumber) => !record.refs.includes(partNumber));
+  }
+  for (const record of dataset.records) if (!record.isCharge && isFeeItemLine(record)) record.isCharge = true;
   state.records = dataset.records;
   // Fee and charge lines are not visits of the part, so they stay out of its history.
   state.partIndex = buildPartIndex(dataset.records.filter((record) => !record.isCharge));
@@ -693,9 +713,9 @@ function hasComparableScope() {
 }
 
 // A current price exists only when the scope is one part; a mix of parts has no single price.
-function currentPriceOf(records) {
-  const partNumber = singlePartLabel(records);
-  const runs = partNumber ? priceRuns(records) : [];
+function currentPriceOf(records, part) {
+  const partNumber = part ? part.label : "";
+  const runs = part ? priceRuns(records) : [];
   if (!runs.length) return null;
   // Priced lines with no date can't be placed in a run, so they count toward the total only.
   const pricedLines = records.filter((record) => record.price > 0);
@@ -727,7 +747,11 @@ function currentPriceCopy(current) {
 
 function renderAnalysis() {
   const stats = calculateStats(state.filtered);
-  const current = state.current = currentPriceOf(state.filtered);
+  const scoped = hasComparableScope();
+  // The one part the priced lines are for, if they are all one part. With nothing searched the
+  // lines are every part and customer, so no part is looked for.
+  const part = state.pricePart = scoped ? pricedPart(state.filtered) : null;
+  const current = state.current = currentPriceOf(state.filtered, part);
   const range = stats.p25 == null ? "—" : `${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`;
   $("sMatches").textContent = whole.format(stats.matches);
   $("sPriced").textContent = whole.format(stats.priced);
@@ -735,69 +759,124 @@ function renderAnalysis() {
   $("sLatest").textContent = formatMoney(stats.latest);
   $("sRecency").textContent = formatDate(stats.latestDate);
   $("sRange").textContent = range;
-  const scoped = hasComparableScope();
-  // One part leads with its current price and how long it has held; a mixed scope leads with the median.
+  // The list may hold only some of one part's history: fewer work orders (a work order search, a
+  // date filter), or fewer priced lines of the same work order (a search for one lot). Both are
+  // counted over this part's own lines, so another part's lines in the list are not taken for it.
+  const isPriced = (record) => Number.isFinite(record.price) && record.price > 0;
+  const allLines = part?.labeled ? partLines(state.partIndex.get(partKey(part.partNumber)), part) : [];
+  const hereLines = partLines(state.filtered, part);
+  const visitsIn = (lines) => (lines.length ? partHistory(buildPartIndex(lines), part.partNumber).visits.length : 0);
+  const allVisits = visitsIn(allLines);
+  const hereVisits = visitsIn(hereLines);
+  const allPriced = allLines.filter(isPriced).length;
+  const herePriced = hereLines.filter(isPriced).length;
+  const samePrice = stats.priced > 0 && stats.min === stats.max;
+  // One decision for the panel, the chart and the copied summary.
+  const scope = priceScope({ priced: stats.priced, scoped, part, allVisits, hereVisits, allPriced, herePriced, samePrice });
+  const byVisits = scope.missing === "visits";
+  const view = state.priceView = {
+    ...scope,
+    all: byVisits ? allVisits : allPriced,
+    here: byVisits ? hereVisits : herePriced,
+    unit: byVisits ? "work orders" : "priced lines",
+    headline: priceHeadline(scope, current, stats),
+    // The search that shows this part's whole history and nothing else, if there is one.
+    scopeTo: historyScope(state.partIndex, part),
+  };
+  const headline = view.headline;
+  const figure = !headline ? "" : headline.low === headline.high ? formatMoney(headline.low) : `${formatMoney(headline.low)} – ${formatMoney(headline.high)}`;
+  const lines = `${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}`;
+  // The strip these fill is no longer shown; they are kept in step with the panel all the same.
   $("contextLeadLabel").textContent = current ? "Current price" : "Median";
-  $("contextLead").textContent = formatMoney(current ? current.price : stats.median);
+  $("contextLead").textContent = view.onePart ? formatMoney(current ? current.price : stats.median) : "—";
   $("pRangeLabel").textContent = current ? "All-time median" : "Middle 50%";
-  $("pRange").textContent = current ? formatMoney(stats.median) : range;
-  $("pLatest").textContent = current ? formatDate(current.from) : formatMoney(stats.latest);
-  $("pLatestWrap").classList.toggle("stat-muted", !current && !scoped);
-  $("pLatestLabel").textContent = current ? heldLabel(current) : scoped ? "Latest" : "Latest line";
-  $("pLatestWrap").title = current
-    ? "The most recent priced lines in a row at the current price."
-    : scoped
-      ? "Most recent priced line in the current scope."
-      : "Most recent single priced line across the whole file — search, or pick a customer, P/N, or process to make this comparable.";
+  $("pRange").textContent = view.showMedian ? (current ? formatMoney(stats.median) : range) : "—";
+  $("pLatest").textContent = !view.onePart ? "—" : current ? formatDate(current.from) : formatMoney(stats.latest);
+  $("pLatestWrap").classList.toggle("stat-muted", !view.onePart);
+  $("pLatestLabel").textContent = current ? heldLabel(current) : "Latest";
+  $("pLatestWrap").title = current ? "The most recent priced lines in a row at the current price." : "Most recent priced line in the list.";
   $("pRecency").textContent = formatDate(stats.latestDate);
   $("pPriced").textContent = whole.format(stats.priced);
-  // With nothing searched the median covers every customer and part, which says nothing about one.
-  $("pricingSummary").textContent = !stats.priced
-    ? "No priced lines here"
-    : !scoped
-      ? "Search a part or customer to see its prices"
-      : current
-      ? `Current ${formatMoney(current.price)} · ${current.count === 1 ? "latest line only" : `last ${whole.format(current.count)} priced lines`}`
-      : `Median ${formatMoney(stats.median)} · ${whole.format(stats.priced)} priced lines`;
+  const held = current
+    ? current.priced === 1 ? "on its one priced line" : current.count === current.priced ? `on all ${whole.format(current.priced)} priced lines` : current.count === 1 ? "on the latest line only" : `on the last ${whole.format(current.count)} priced lines`
+    : "";
+  const here = `${figure} in this list${headline && headline.kind !== "latest" ? ", undated" : ""}`;
+  $("pricingSummary").textContent = {
+    none: () => "No priced lines here",
+    broad: () => "Search a part or customer to see its prices",
+    mixed: () => `${lines}, not all one part · open one part to compare`,
+    list: () => here,
+    partial: () => `${here} · the part has ${whole.format(view.all)} ${view.unit}`,
+    part: () => current ? `${figure} ${held}` : here,
+  }[view.kind]();
+  for (const id of ["sMedian", "sRange"]) $(id).closest(".stat-row").hidden = !view.showMedian;
+  $("sLatest").closest(".stat-row").hidden = !view.showLatest;
+  // One priced line is said once, in the sentence above; the rows would only repeat it.
+  $("sMedian").closest(".stat-rows").hidden = stats.priced <= 1;
+  $("scopeTitle").textContent = "These lines are";
+  // The button is offered only when it can show exactly what it names.
+  const offerHistory = view.kind === "partial" && Boolean(view.scopeTo);
+  $("partHistoryBtn").hidden = !offerHistory;
+  $("partHistoryBtn").textContent = offerHistory ? `See all ${whole.format(view.all)} ${view.unit} for this part` : "";
   renderRecommendation(stats, current);
   renderChart();
   return stats;
 }
 
 function renderRecommendation(stats, current) {
-  const active = activeFilterLabels();
-  const scoped = hasComparableScope();
+  const view = state.priceView;
+  const part = state.pricePart;
   const ageDays = stats.latestDate ? Math.floor((Date.now() - new Date(`${stats.latestDate}T12:00:00`).getTime()) / 86400000) : Infinity;
   let confidence = "Limited match";
   let confidenceLevel = "low";
-  if (!scoped && stats.priced) {
-    confidence = "Broad baseline";
-    confidenceLevel = "baseline";
-  } else if (stats.priced >= 20 && ageDays <= 730) {
-    confidence = "Strong match";
-    confidenceLevel = "high";
-  } else if (stats.priced >= 5 && ageDays <= 1460) {
-    confidence = "Useful match";
-    confidenceLevel = "medium";
-  }
+  if (stats.priced >= 20 && ageDays <= 730) { confidence = "Strong match"; confidenceLevel = "high"; }
+  else if (stats.priced >= 5 && ageDays <= 1460) { confidence = "Useful match"; confidenceLevel = "medium"; }
+  if (view.kind === "mixed") { confidence = "Different parts"; confidenceLevel = "low"; }
+  else if (view.kind === "broad") { confidence = "Nothing searched"; confidenceLevel = "baseline"; }
+  else if (view.kind === "partial") { confidence = "Part of its history"; confidenceLevel = "low"; }
+  else if (view.kind === "list") { confidence = "This list only"; confidenceLevel = "low"; }
   $("confidenceBadge").textContent = stats.priced ? confidence : "No sample";
   $("confidenceBadge").dataset.level = stats.priced ? confidenceLevel : "low";
-  $("confidenceBadge").title = scoped
-    ? "Confidence reflects sample size and how recently matching work was received."
-    : "Unfiltered — all customers and parts.";
-  $("recommendationTitle").textContent = current ? "Current price" : "Pricing reference range";
-  $("recommendationRange").textContent = current
-    ? formatMoney(current.price)
-    : stats.p25 == null ? "—" : `${formatMoney(stats.p25)} – ${formatMoney(stats.p75)}`;
-  if (!stats.priced) {
-    $("recommendationCopy").textContent = "No positive-priced lines match the current filters.";
-  } else if (current) {
-    $("recommendationCopy").textContent = currentPriceCopy(current);
-  } else if (!scoped) {
-    $("recommendationCopy").textContent = `Portfolio-wide baseline from ${whole.format(stats.priced)} priced lines. Search, or pick a customer, P/N, or process above, before using the range to support a quote.`;
-  } else {
-    $("recommendationCopy").textContent = `Observed range from ${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}${active.length ? ` matching ${active.join(", ")}` : ""}. The range blends every line in this scope, so narrow to one part number to see its current price.`;
-  }
+  $("confidenceBadge").title = view.kind === "broad"
+    ? "Nothing is searched: every customer and part."
+    : "Reflects how many priced lines match and how recently that work was received.";
+  const headline = view.headline;
+  const figure = !headline ? "" : headline.low === headline.high ? formatMoney(headline.low) : `${formatMoney(headline.low)} – ${formatMoney(headline.high)}`;
+  $("recommendationTitle").textContent = {
+    none: "No prices here",
+    broad: "Every part and customer",
+    mixed: "More than one part",
+    list: "Price in this list",
+    partial: "Price in this list",
+    // Only a dated price for a whole part is called current.
+    part: current ? "Current price" : "Price in this list",
+  }[view.kind];
+  $("recommendationRange").textContent = headline ? figure : "No single price";
+  // With no priced line there is no number to show, so the large figure and the badge step aside.
+  $("recommendationRange").hidden = !stats.priced;
+  $("confidenceBadge").hidden = !stats.priced;
+  const lines = `${whole.format(stats.priced)} priced line${stats.priced === 1 ? "" : "s"}`;
+  const priceHere = !current
+    ? headline?.low === headline?.high
+      ? `Its price here is ${figure}, on ${lines} with no received date.`
+      : `It has ${lines} here, with no received date to tell which is the latest.`
+    : current.priced === 1
+      ? `Its price here is ${formatMoney(current.price)}, from ${formatDate(current.from)}.`
+      : `The latest price here is ${formatMoney(current.price)}, on ${whole.format(current.count)} priced line${current.count === 1 ? "" : "s"} back to ${formatDate(current.from)}.`;
+  // A price for part numbers named together is said to be for the combination, not for one of them.
+  const together = part?.combined ? "These lines name these part numbers together, so the price is for the combination. " : "";
+  $("recommendationCopy").textContent = {
+    none: () => "None of the lines in this list has a price.",
+    broad: () => stats.priced === 1
+      ? "Nothing is searched, so the one priced line here is not a price for any part you asked about. Search a part number to see its prices."
+      : `Nothing is searched, so these ${lines} are every part and every customer, and no one price describes them. Search a part number to see its prices.`,
+    mixed: () => `These ${lines} are not all for one part, so a median or a range across them would describe none of them. Open a line and use “Price history for this part”, or search one part number.`,
+    list: () => `These lines carry no labeled part number, so Part Memory cannot tell whether this list holds everything for “${part.label}”. ${priceHere}`,
+    partial: () => `${together}This list holds ${whole.format(view.here)} of the ${whole.format(view.all)} ${view.unit} for ${part.label}. ${priceHere} ${view.scopeTo
+      ? "The rest of its history is one click away."
+      : "Each of these part numbers is also on other lines, so no one search shows this combination alone. Search one of them to find the rest among its lines."}`,
+    part: () => `${together}${current ? currentPriceCopy(current) : `${part.label}: ${priceHere} With no date, it is not called a current price.`}`,
+  }[view.kind]();
 }
 
 function renderFilterFeedback(stats) {
@@ -820,11 +899,12 @@ function renderFilterFeedback(stats) {
     return button;
   }));
 
-  const customer = $("customer").value || "All customers";
-  const pn = $("pn").value.trim() ? `P/N ${$("pn").value.trim()}` : "No P/N";
-  const spec = $("process").value.trim() ? `Spec ${$("process").value.trim()}` : "No spec";
+  // Only what is set is named: naming an unset filter read as if the part had no part number.
+  const customer = $("customer").value;
+  const pn = $("pn").value.trim() ? `P/N ${$("pn").value.trim()}` : "";
+  const spec = $("process").value.trim() ? `Spec ${$("process").value.trim()}` : "";
   const search = $("q").value.trim();
-  $("scopeSummary").textContent = [search ? `Search “${search}”` : "", customer, pn, spec].filter(Boolean).join(" · ");
+  $("scopeSummary").textContent = [search ? `Search “${search}”` : "", customer, pn, spec].filter(Boolean).join(" · ") || "Every line in the export";
   $("scopeCount").textContent = `${whole.format(stats.matches)} matching · ${whole.format(stats.priced)} priced`;
 
   const contextParts = [];
@@ -917,9 +997,13 @@ function renderQuality() {
 
 function renderChart() {
   const canvas = $("priceChart");
-  if (!canvas || !state.filtered.length) return clearCanvas(canvas);
+  if (!canvas) return;
   const points = state.filtered.filter((record) => record.price > 0 && record.date).sort((a, b) => a.date.localeCompare(b.date));
-  if (!points.length) return clearCanvas(canvas);
+  // A trend needs one part and at least three dated prices; without them the chart is left out.
+  // This is settled before anything returns, so the panel never shows a chart from an earlier search.
+  const trend = Boolean(state.priceView?.trend) && points.length >= 3;
+  canvas.closest(".chart-panel").hidden = !trend;
+  if (!trend) return clearCanvas(canvas);
   const sampled = sampleEvenly(points, Math.max(240, Math.round((canvas.clientWidth || 760) * 0.75)));
   const prices = sampled.map((record) => record.price).sort((a, b) => a - b);
   const cap = prices[Math.floor((prices.length - 1) * 0.95)] || prices.at(-1);
@@ -1558,6 +1642,8 @@ function selectRecord(record, row) {
     candidate.setAttribute("aria-selected", String(selected));
   });
   renderRecordPane(record);
+  // The list may just have stepped back to a few lines; the open one stays among them.
+  revealSelectedRow();
 }
 
 // Keeps the open line in view when the list is re-sorted or the record jumps to another line.
@@ -1581,15 +1667,12 @@ function renderCustomerBanner() {
   const name = state.customerNotes?.index && workOrderCount(state.filtered) > 1 ? singleCustomer(state.filtered) : "";
   const found = name ? customerNotesFor({ customer: name, endUser: "" }, state.customerNotes.index).customer : null;
   if (!found) { banner.hidden = true; banner.replaceChildren(); return; }
-  const requirements = found.groups.find((group) => group.kind === "requirement")?.facts.length || 0;
   const text = document.createElement("span");
-  text.textContent = requirements
-    ? `Every line here is ${name}. ${whole.format(requirements)} customer requirement${requirements === 1 ? " is" : "s are"} on file.`
-    : `Every line here is ${name}. ${whole.format(found.count)} customer note${found.count === 1 ? " is" : "s are"} on file, none of them a requirement.`;
+  text.textContent = `Every line here is ${name}. ${whole.format(found.count)} customer note${found.count === 1 ? " is" : "s are"} on file.`;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "text-button";
-  button.textContent = (requirements || found.count) === 1 ? "Read it" : "Read them";
+  button.textContent = found.count === 1 ? "Read it" : "Read them";
   button.addEventListener("click", () => {
     // With no line open yet there is no record to read them in: the first line here is opened.
     if (!state.filtered.some((record) => record.sourceRow === state.selectedRow) && state.filtered.length) {
@@ -1613,10 +1696,15 @@ function jumpToBlock(key) {
   pane.scrollTo({ top: block.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - head, behavior: "smooth" });
 }
 
-// The record reads in the order the questions come up: what this order asked for, what the
-// customer needs, what the part is, how it ran, where it has been before, where to look further.
+// The record reads in the order the questions come up: what this order asked for, the job's posts
+// and photos in Viva Engage, what the customer needs, what the part is, how it ran, where it has
+// been before.
 function renderRecordPane(record, waiting = false) {
   $("recordPane").classList.toggle("is-waiting", !record);
+  // On a narrow window the record sits under the list, so the list steps back while one is open.
+  $("referenceWorkspace").classList.toggle("has-record", Boolean(record));
+  // Three lines or fewer are all on show already, so there is nothing more to offer.
+  $("listHeightBtn").hidden = state.filtered.length <= 3;
   // The pane says which line it shows, so a check can tell a record left over from another line.
   if (record) $("recordPane").dataset.sourceRow = String(record.sourceRow); else delete $("recordPane").dataset.sourceRow;
   if (!record) {
@@ -1628,10 +1716,8 @@ function renderRecordPane(record, waiting = false) {
     $("recordGlance").replaceChildren();
     const hint = document.createElement("p");
     hint.className = "record-quiet record-start";
-    hint.textContent = waiting
-      ? "A record reads in this order: what the order asked for, what the customer needs, the part, how it ran, and where the part has been before."
-      : "Check the spelling, or use Clear to start again.";
-    $("recordPaneFields").replaceChildren(hint);
+    hint.textContent = "Check the spelling, or use Clear to start again.";
+    $("recordPaneFields").replaceChildren(...(waiting ? [] : [hint]));
     $("recordPane").scrollTop = 0;
     return;
   }
@@ -1656,9 +1742,13 @@ function renderRecordPane(record, waiting = false) {
   const customerNotes = renderRecordCustomerNotes(record);
   const chips = renderRouterChips(record.router, false);
   if (chips) chips.title = record.router;
+  // The Viva Engage lookup sits high: the posts on a job carry its photos, and a picture of the
+  // part answers what words on an order cannot.
+  const lookup = renderRecordLookup(record);
   const first = el("div", "record-col");
   first.append(...[
     block("order", "What this order asked for", renderRecordInstructions(record)),
+    lookup ? block("viva", "Posts and photos in Viva Engage", lookup) : null,
     customerNotes ? block("customer", "What the customer needs", customerNotes) : null,
   ].filter(Boolean));
   // Every line says its price here, a zero or a credit included, and says when it has none.
@@ -1676,12 +1766,15 @@ function renderRecordPane(record, waiting = false) {
       record.router ? field("Router forms", chips || el("p", "", record.router)) : null,
       !record.process && !record.router ? el("p", "record-quiet", "No process or router is recorded on this line.") : null),
     block("history", "Where it has been before", ...renderRecordHistory(record)),
-    block("further", "Look further", renderRecordLookup(record), el("p", "record-quiet", `Row ${whole.format(record.sourceRow)} of the export.`)),
   );
   $("recordPaneFields").replaceChildren(first, second);
   renderRecordGlance(record);
   // A different line opens at its top. The same line redrawn (its notes just arrived) stays put.
-  if (state.shownRow !== record.sourceRow) $("recordPane").scrollTop = 0;
+  if (state.shownRow !== record.sourceRow) {
+    $("recordPane").scrollTop = 0;
+    // Under the list the record is part of the page, so the page goes back to it.
+    if (getComputedStyle($("recordPane")).overflowY === "visible" && $("recordPane").getBoundingClientRect().top < 0) window.scrollTo({ top: 0 });
+  }
   state.shownRow = record.sourceRow;
 }
 
@@ -1692,6 +1785,14 @@ function renderRecordSub(record) {
   const groups = [];
   if (record.date) groups.push([text(`Received ${formatDate(record.date)}`)]);
   if (record.partNumbers.length) groups.push([text(record.partNumbers.length === 1 ? "P/N " : "P/Ns "), mono(record.partNumbers.join(", "))]);
+  else {
+    // A line with no part number is named by its description, so the lines of one work order
+    // do not all read alike.
+    const name = String(record.description || "").split("\n").map((part) => part.trim()).find(Boolean) || "";
+    if (name) groups.push([text(name.length > 60 ? `${name.slice(0, 59).trimEnd()}…` : name)]);
+  }
+  // The customer's own reference for the part, named as the traveler names it.
+  if (record.refs?.length) groups.push([text("WO REF "), mono(record.refs.join(", "))]);
   if (record.endUser && !/^(n\/?a|none|-+)$/i.test(record.endUser.trim())) groups.push([text(`End user ${record.endUser}`)]);
   $("recordPaneMeta").replaceChildren(...groups.flatMap((group, index) => (index ? [text(" · "), ...group] : group)));
 }
@@ -1700,26 +1801,30 @@ function renderRecordSub(record) {
 // that fact, and each one jumps to the part of the record it comes from.
 function renderRecordGlance(record) {
   const tiles = [];
-  const tile = (value, label, blockKey, key) => {
+  const tile = (value, label, blockKey, key, before) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = key ? "glance-tile is-key" : "glance-tile";
     const strong = document.createElement("strong"); strong.textContent = value;
     const span = document.createElement("span"); span.textContent = label;
     button.append(strong, span);
-    button.addEventListener("click", () => jumpToBlock(blockKey));
+    button.addEventListener("click", () => { before?.(); jumpToBlock(blockKey); });
     tiles.push(button);
   };
   if (state.customerNotes?.index) {
     const { customer, endUser } = customerNotesFor(record, state.customerNotes.index);
-    const requirements = customer?.groups.find((group) => group.kind === "requirement")?.facts.length || 0;
-    if (requirements) tile(whole.format(requirements), requirements === 1 ? "Customer requirement" : "Customer requirements", "customer", true);
-    else if (customer?.count) tile(whole.format(customer.count), customer.count === 1 ? "Customer note" : "Customer notes", "customer");
-    else if (endUser) tile(whole.format(endUser.facts.length), "End user notes to check", "customer");
+    // One count everywhere: the tile, the banner and the section all say how many notes there are.
+    if (customer?.count) tile(whole.format(customer.count), customer.count === 1 ? "Customer note" : "Customer notes", "customer", true);
+    // These notes sit folded in the record; the tile that counts them opens them.
+    else if (endUser) tile(whole.format(endUser.facts.length), "End user notes to check", "customer", false, () => {
+      const fold = $("recordPaneFields").querySelector(".record-notes-enduser");
+      if (fold) fold.open = true;
+    });
   }
-  if (record.price > 0) tile(formatMoney(record.price), "Unit price", "price");
-  if (state.surfaceArea && record.surfaceAreaText) tile(record.surfaceAreaText, "Surface area per piece", "part");
   const visits = record.partNumbers.length ? partHistory(state.partIndex, record.partNumbers[0]).visits.length : 0;
+  // On a repeat part the price tile leads to what the part has cost before.
+  if (record.price > 0) tile(formatMoney(record.price), "Unit price", visits > 1 ? "history" : "price");
+  if (state.surfaceArea && record.surfaceAreaText) tile(record.surfaceAreaText, "Surface area per piece", "part");
   if (visits > 1) tile(whole.format(visits), "Work orders, this part", "history");
   const steps = routerStepCount(parseRouterSteps(record.router));
   if (steps) tile(whole.format(steps), steps === 1 ? "Router step" : "Router steps", "ran");
@@ -1746,7 +1851,7 @@ function renderRecordInstructions(record) {
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "text-button";
-    const more = `Show all (${whole.format(fold.length)} characters)`;
+    const more = "Show full instructions";
     toggle.textContent = more;
     toggle.setAttribute("aria-expanded", "false");
     toggle.addEventListener("click", () => {
@@ -1834,6 +1939,9 @@ function scopeToPart(partNumber, selectRow) {
   state.linkedPart = partNumber;
   state.selectedRow = selectRow;
   applyFilters({ keepSelection: true });
+  // Under the list, the record is where the link was clicked and the list is above the screen:
+  // the page goes back up to show what the link did.
+  if (getComputedStyle($("recordPane")).overflowY === "visible") window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 // Opens a line from the record's history. If the list already holds it, the list is left alone.
@@ -1897,23 +2005,41 @@ function renderRecordSurfaceArea(record) {
     return section;
   }
   const age = exportAgeDays(asOf);
-  if (age != null && age > STALE_SURFACE_AREA_DAYS) line("record-sa-stale", `The lab's logs here stop at ${formatDate(asOf)}. A surface area posted since then is not shown.`);
+  const stale = age != null && age > STALE_SURFACE_AREA_DAYS;
+  if (stale) line("record-sa-stale", `The lab's logs here stop at ${formatDate(asOf)}. A surface area posted since then is not shown.`);
+  // The same value from the same place, logged more than once, is listed once with its count.
+  const rows = (texts) => {
+    const groups = new Map();
+    for (const text of texts) {
+      const found = text.match(/ · line (\S+)/);
+      const key = found ? text.replace(found[0], " · line #") : text;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(found ? found[1] : "");
+    }
+    for (const [key, lines] of groups) {
+      const named = [...new Set(lines.filter(Boolean))];
+      line("record-sa-row", named.length > 1 ? key.replace(" · line #", ` · lines ${named.join(", ")}`) : named.length ? key.replace(" · line #", ` · line ${named[0]}`) : key);
+    }
+  };
 
   // One agreed value leads as the number to reuse. Values that differ are all listed, none picked.
   for (const part of parts) {
     if (parts.length > 1 || record.partNumbers.length > 1) line("record-sa-sub", `P/N ${part.partNumber}`);
     if (part.differ) {
       line("record-sa-differ", `${part.values.length} different values are on file for this part number, so none is picked. Each is listed with where it came from.`);
-      for (const entry of part.entries) line("record-sa-row", `${formatSurfaceArea(entry.sa)} · ${surfaceAreaSource(entry, record)}`);
+      rows(part.entries.map((entry) => `${formatSurfaceArea(entry.sa)} · ${surfaceAreaSource(entry, record)}`));
       continue;
     }
     line("record-sa-value", `${formatSurfaceArea(part.lead.sa)} per piece`);
     line("record-sa-source", surfaceAreaSource(part.lead, record));
     if (part.lead.dimensions) line("record-sa-note", part.lead.dimensions);
     if (part.lead.notes) line("record-sa-note", part.lead.notes);
-    if (part.entries.length > 1) {
+    // An entry that says exactly what the leading one says adds nothing, so it is left out.
+    const leadText = `${formatSurfaceArea(part.lead.sa)} · ${surfaceAreaSource(part.lead, record)}`;
+    const others = part.entries.slice(1).map((entry) => `${formatSurfaceArea(entry.sa)} · ${surfaceAreaSource(entry, record)}`).filter((text) => text !== leadText);
+    if (others.length) {
       line("record-sa-sub", "Also on file");
-      for (const entry of part.entries.slice(1)) line("record-sa-row", `${formatSurfaceArea(entry.sa)} · ${surfaceAreaSource(entry, record)}`);
+      rows(others);
     }
   }
   if (!parts.length) line("record-sa-none", record.partNumbers.length ? "None on file for this part number." : "None on file. This line has no labeled part number to match.");
@@ -1921,35 +2047,36 @@ function renderRecordSurfaceArea(record) {
     line("record-sa-sub", parts.length ? "Other lines logged on this work order" : "Logged on this work order");
     for (const entry of workOrder) line("record-sa-row", `Line ${entry.line ?? "—"} · ${entry.pn} · ${formatSurfaceArea(entry.sa)}`);
   }
-  line("record-sa-foot", `From the lab's logs${asOf ? ` through ${formatDate(asOf)}` : ""}. A reference: the lab confirms each value before it is used.`);
+  // The date is said once: in the warning when the logs are old, otherwise here.
+  line("record-sa-foot", `From the lab's logs${asOf && !stale ? ` through ${formatDate(asOf)}` : ""}. A reference: the lab confirms each value before it is used.`);
   return section;
 }
 
 // The ledger's notes are a copy. Past this many days old, the page says so.
 const STALE_NOTES_DAYS = 7;
 
-// What the ticket ledger holds on this line's customer: requirements open, the other kinds folded
-// with a count. Under it, folded, the end user's requirements when the end user is a different
+// What the ticket ledger holds on this line's customer, laid out by the step of the job each
+// note matters at. Under it, folded, the end user's requirements when the end user is a different
 // customer. Absent when the hosted copy carries no customer notes. The record's block heading
 // names the section, so it has none of its own.
+const NOTES_CHIPS_FROM = 6;
+
 function renderRecordCustomerNotes(record) {
   if (!state.customerNotes) return null;
   const { customer, endUser } = customerNotesFor(record, state.customerNotes.index);
   const section = document.createElement("section");
   section.className = "record-field record-notes";
-  const line = (className, text) => { const p = document.createElement("p"); p.className = className; p.textContent = text; section.append(p); return p; };
+  const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+  const line = (className, text) => { const p = el("p", className, text); section.append(p); return p; };
+  // Each note is its own words and nothing else: the ledger's fact number, date and ticket
+  // numbers are for keeping the ledger, not for reading the note.
   const list = (facts) => {
-    const ul = document.createElement("ul"); ul.className = "record-notes-list";
-    const recorded = (fact) => factSource(fact, (date) => `recorded ${formatDate(date)}`);
-    for (const fact of facts) {
-      const li = document.createElement("li");
-      const body = document.createElement("span"); body.className = "record-notes-text"; body.textContent = fact.text;
-      const source = document.createElement("span"); source.className = "record-notes-source"; source.textContent = recorded(fact);
-      li.append(body, source);
-      ul.append(li);
-    }
+    const ul = el("ul", "record-notes-list");
+    for (const fact of facts) { const li = document.createElement("li"); li.append(el("span", "record-notes-text", fact.text)); ul.append(li); }
     return ul;
   };
+  const topic = (label, facts) => { const div = el("div", "record-notes-topic"); div.append(el("strong", "", label), list(facts)); return div; };
+  const notes = (count) => `${whole.format(count)} ${count === 1 ? "note" : "notes"}`;
 
   if (state.customerNotes.failed) {
     line("record-notes-stale", "The customer notes did not load, so none are shown. Reload the page to try again.");
@@ -1959,35 +2086,65 @@ function renderRecordCustomerNotes(record) {
   const age = exportAgeDays(asOf);
   if (age != null && age > STALE_NOTES_DAYS) line("record-notes-stale", `This copy of the ledger's notes is ${age} days old. Newer notes are missing, and notes withdrawn since then may still show.`);
 
+  // A chosen step belongs to one work order: opening another starts on all of its notes, so
+  // nobody meets a list that is quietly narrowed.
+  if (state.notesStep && (state.notesStep.wo !== record.wo || state.notesStep.customer !== customer?.name)) state.notesStep = null;
   if (customer) {
-    line("record-notes-who", `${customer.name} in the ticket ledger · ${whole.format(customer.count)} ${customer.count === 1 ? "fact" : "facts"}`);
-    if (customer.matchedFrom) {
-      line(customer.confirmed ? "record-notes-match" : "record-notes-match is-unconfirmed",
-        `Part Memory lists this customer as ${customer.matchedFrom}.${customer.confirmed ? "" : ` Treating it as ${customer.name} is proposed and not yet confirmed.`}`);
+    const topics = notesByTopic(customer.groups.flatMap((group) => group.facts));
+    const who = line("record-notes-who", customer.name);
+    who.append(el("span", "record-notes-count", `${notes(customer.count)} on file`));
+    // Two names for one customer need a word only while nobody has confirmed they are the same.
+    if (customer.matchedFrom && !customer.confirmed) {
+      line("record-notes-match is-unconfirmed", `Part Memory lists this customer as ${customer.matchedFrom}. Treating it as ${customer.name} is proposed and not yet confirmed.`);
     }
-    line("record-notes-scope", "These are about the customer, not this part or work order. Some apply to one part or one PO only.");
-    for (const group of customer.groups) {
-      const details = document.createElement("details");
-      details.className = "record-notes-group";
-      details.open = group.kind === "requirement";
-      const summary = document.createElement("summary"); summary.textContent = `${group.label} (${whole.format(group.facts.length)})`;
-      details.append(summary, list(group.facts));
-      section.append(details);
+    const body = el("div", "record-notes-body");
+    // One step at a time: a chip narrows the list to the notes under that step's heading, so a
+    // chip's count, its heading and what it shows always agree.
+    const draw = (key) => {
+      const picked = topics.find((item) => item.key === key);
+      if (!picked) { body.replaceChildren(...topics.map((item) => topic(item.label, item.facts))); return; }
+      body.replaceChildren(topic(picked.label, picked.facts), el("p", "record-notes-scope", `Showing ${whole.format(picked.facts.length)} of ${notes(customer.count)}.`));
+    };
+    const kept = state.notesStep && topics.some((item) => item.key === state.notesStep.key) ? state.notesStep.key : "";
+    if (customer.count >= NOTES_CHIPS_FROM && topics.length > 2) {
+      const chips = el("div", "record-notes-chips");
+      chips.setAttribute("role", "group");
+      chips.setAttribute("aria-label", "Show the notes for one step");
+      const chip = (key, label, count) => {
+        const button = el("button", "record-notes-chip", label);
+        button.type = "button";
+        button.dataset.topic = key;
+        button.setAttribute("aria-pressed", String(key === kept));
+        button.append(el("small", "", whole.format(count)));
+        button.addEventListener("click", () => {
+          for (const other of chips.children) other.setAttribute("aria-pressed", String(other === button));
+          state.notesStep = key ? { wo: record.wo, customer: customer.name, key } : null;
+          draw(key);
+        });
+        return button;
+      };
+      chips.append(chip("", "All", customer.count), ...topics.map((item) => chip(item.key, item.short, item.facts.length)));
+      section.append(chips);
+      draw(kept);
+    } else {
+      draw("");
     }
+    section.append(body);
   } else {
-    line("record-notes-none", record.customer ? `The ticket ledger has no notes on ${record.customer} yet. The customer may still have requirements.` : "The ticket ledger has no notes for this line: it has no customer.");
+    line("record-notes-none", record.customer ? `No notes on file for ${record.customer} yet. The customer may still have requirements.` : "No notes for this line: it has no customer.");
   }
   // The end user's requirements are folded and offered as something to check: they were recorded
   // for the end user's own orders with QPC, and there can be many.
   if (endUser) {
-    const details = document.createElement("details");
-    details.className = "record-notes-group record-notes-enduser";
-    const summary = document.createElement("summary"); summary.textContent = `Also on file for the end user, ${endUser.name} (${whole.format(endUser.facts.length)})`;
-    const caution = document.createElement("p"); caution.className = "record-notes-scope"; caution.textContent = `Recorded for ${endUser.name}'s own orders with QPC. Check whether each applies to this customer's order.`;
-    details.append(summary, caution, list(endUser.facts));
+    const details = el("details", "record-notes-group record-notes-enduser");
+    details.append(
+      el("summary", "", `Also on file for the end user, ${endUser.name} (${whole.format(endUser.facts.length)})`),
+      el("p", "record-notes-scope", `Recorded for ${endUser.name}'s own orders with QPC. Check whether each applies to this customer's order.`),
+      ...notesByTopic(endUser.facts).map((item) => topic(item.label, item.facts)),
+    );
     section.append(details);
   }
-  line("record-notes-foot", `From the ticket ledger${asOf ? `, copied ${formatDate(asOf)}` : ", copy date unknown"}. A reference: the PO and the customer's own documents decide.`);
+  line("record-notes-foot", `${customer ? "Notes on the customer, not on this part: some cover one part or one PO only. " : ""}${asOf ? `Copied ${formatDate(asOf)}` : "Copy date unknown"}. The PO and the customer's own documents decide.`);
   return section;
 }
 
@@ -2030,20 +2187,18 @@ function renderRecordLookup(record) {
   const targets = record.partNumbers.map((pn) => ({ label: pn, pn, wo: "" }));
   const woTerm = record.wo ? (record.wo.match(/\d+/)?.[0] || record.wo) : "";
   if (woTerm) targets.push({ label: `WO ${woTerm}`, pn: "", wo: woTerm });
+  // The customer's reference is searched as it is written, and named so it is not taken for ours.
+  for (const ref of record.refs || []) targets.push({ label: `WO REF ${ref}`, pn: ref, wo: "" });
   if (!targets.length) return null;
   const section = document.createElement("section");
   section.className = "record-field record-lookup";
-  const head = document.createElement("div");
-  head.className = "record-lookup-head";
-  const heading = document.createElement("strong");
-  heading.textContent = "Look up in Viva Engage";
   const exactChip = document.createElement("button");
   exactChip.type = "button";
-  exactChip.className = "toggle-chip";
+  exactChip.className = "toggle-chip lookup-exact";
   exactChip.title = "On: exact phrase. Off: looser match for spacing or format variants.";
   exactChip.setAttribute("role", "switch");
   const exactText = document.createElement("span");
-  exactText.textContent = "Exact";
+  exactText.textContent = "Exact match";
   exactChip.append(exactText);
   const syncExact = () => {
     exactChip.classList.toggle("active", state.vivaExact);
@@ -2051,7 +2206,6 @@ function renderRecordLookup(record) {
   };
   exactChip.addEventListener("click", () => { state.vivaExact = !state.vivaExact; syncExact(); });
   syncExact();
-  head.append(heading, exactChip);
   const groups = document.createElement("div");
   groups.className = "lookup-groups";
   groups.setAttribute("role", "radiogroup");
@@ -2096,7 +2250,17 @@ function renderRecordLookup(record) {
     chip.addEventListener("click", () => vivaLookup(target.pn, target.wo));
     chips.append(chip);
   });
-  section.append(head, groups, chips);
+  // Each row says what it is: what to search for, and where.
+  const row = (label, ...nodes) => {
+    const div = document.createElement("div");
+    div.className = "lookup-row";
+    const name = document.createElement("span");
+    name.className = "lookup-label";
+    name.textContent = label;
+    div.append(name, ...nodes);
+    return div;
+  };
+  section.append(row("Search for", chips), row("In group", groups, exactChip));
   return section;
 }
 
@@ -2206,6 +2370,34 @@ function confirmAction(button, icon, label) {
   }, 1400);
 }
 
+// What the copied summary says about price. It follows the panel: no median or range across
+// lines that are not all one part or across the whole export, and a price that covers only
+// part of a part's history is called the price in this list.
+function priceSummaryLines(stats) {
+  const view = state.priceView || { ...priceScope({}), headline: null };
+  const { current, pricePart: part } = state;
+  if (view.kind === "none") return ["No priced lines in this list."];
+  if (view.kind === "broad") return ["No single price: nothing is searched, so the lines are every part and customer."];
+  if (view.kind === "mixed") return ["No single price: the priced lines are not all for one part."];
+  // The figure the panel leads with is always copied, under the name the panel gives it.
+  const headline = view.headline;
+  const figure = headline.low === headline.high ? formatMoney(headline.low) : `${formatMoney(headline.low)}–${formatMoney(headline.high)}`;
+  const name = view.kind === "part" && current ? "Current price" : headline.low === headline.high ? "Price in this list" : "Price range in this list";
+  const basis = current
+    ? `last ${current.count} priced line${current.count === 1 ? "" : "s"}, since ${current.from}`
+    : `${stats.priced} priced line${stats.priced === 1 ? "" : "s"}, no received date`;
+  const coverage = view.kind === "partial"
+    ? `This list holds ${view.here} of the ${view.all} ${view.unit} for ${part.label}.`
+    : view.kind === "list" ? "These lines carry no labeled part number, so the list may not hold all of this item's history." : "";
+  return [
+    `${name}: ${figure} (${basis})`,
+    ...(part.combined ? [`The price is for ${part.label} together, not for any one of those part numbers.`] : []),
+    ...(coverage ? [coverage] : []),
+    ...(view.showMedian ? [`Median: ${formatMoney(stats.median)}`, `Trimmed average: ${formatMoney(stats.trimmedAverage)}`, `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`] : []),
+    ...(view.showLatest ? [`Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`] : []),
+  ];
+}
+
 async function copySummary() {
   const stats = calculateStats(state.filtered);
   const text = [
@@ -2215,11 +2407,7 @@ async function copySummary() {
     `Fee lines: ${$("hideFees").checked ? `${state.hiddenFees} hidden` : "included"}`,
     `Matching lines: ${stats.matches}`,
     `Priced lines: ${stats.priced}`,
-    ...(state.current ? [`Current price: ${formatMoney(state.current.price)} (last ${state.current.count} priced line${state.current.count === 1 ? "" : "s"}, since ${state.current.from})`] : []),
-    `Median: ${formatMoney(stats.median)}`,
-    `Trimmed average: ${formatMoney(stats.trimmedAverage)}`,
-    `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`,
-    `Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`,
+    ...priceSummaryLines(stats),
   ].join("\n");
   try { await navigator.clipboard.writeText(text); confirmAction($("copyBtn"), "check", "Copied"); }
   catch { showToast("Clipboard access was unavailable.", "error"); }
@@ -2281,8 +2469,17 @@ function setSourceSummary(message, tone = "") {
   dot.className = "status-dot";
   if (tone) dot.dataset.tone = tone;
   dot.setAttribute("aria-hidden", "true");
+  // The first part says which export this is; the rest steps aside on a narrow window.
+  const [lead, ...rest] = String(message).split(" · ");
   const text = document.createElement("span");
-  text.textContent = message;
+  text.textContent = lead;
+  if (rest.length) {
+    const extra = document.createElement("span");
+    extra.className = "source-extra";
+    extra.textContent = ` · ${rest.join(" · ")}`;
+    text.append(extra);
+  }
+  summary.title = message;
   summary.append(dot, text);
 }
 

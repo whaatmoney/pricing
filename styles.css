@@ -367,11 +367,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .results { overflow: hidden; }
 .reference-workspace { --workspace-h: max(420px, calc(100vh - var(--above-workspace, 123px) - 99px)); position: relative; height: var(--workspace-h); display: grid; grid-template-columns: minmax(360px, 1fr) 10px var(--pane-w, minmax(0, 1.18fr)); }
 .list-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* The record's own tile counts the customer's notes, so the list need not say it again. */
+.reference-workspace.has-record .customer-banner { display: none; }
 .list-head { flex: 0 0 auto; min-height: 44px; padding: var(--s1) var(--s2) var(--s1) var(--s4); display: flex; align-items: center; gap: var(--s3); background: var(--surface-subtle); border-bottom: 1px solid var(--line); }
 .list-title { margin: 0; flex: 0 0 auto; font-size: 13px; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .list-title span { border-radius: var(--radius-xs); }
 .list-note { min-width: 0; flex: 1 1 auto; overflow: hidden; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .list-head .menu { flex: 0 0 auto; }
+.list-height { display: none; flex: 0 0 auto; font-size: 12px; }
 .customer-banner { flex: 0 0 auto; padding: var(--s2) var(--s2) var(--s2) var(--s4); display: flex; align-items: center; gap: var(--s3); color: var(--gold-ink); background: var(--gold-soft); border-bottom: 1px solid color-mix(in srgb, var(--gold) 40%, var(--line)); font-size: 12.5px; line-height: 1.4; }
 .customer-banner span { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 .search-note { flex: 0 0 auto; padding: var(--s2) var(--s2) var(--s2) var(--s4); display: flex; align-items: center; gap: var(--s3); color: var(--ink-soft); background: var(--surface-sunken); border-bottom: 1px solid var(--line); font-size: 12.5px; line-height: 1.4; }
@@ -470,7 +473,7 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 .router-woid { flex-basis: 100%; margin-top: 6px; color: var(--faint); font-family: var(--mono); font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; }
 .router-woid:first-child { margin-top: 0; }
 .router-chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px 1px 5px; color: var(--ink-soft); background: var(--surface-subtle); border: 1px solid var(--line); border-radius: var(--radius-xs); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
-.router-chip small { color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
+.router-chip small { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .router-arrow { color: var(--faint); font-size: 11px; }
 
 /* Record: one line, read in order. What the order asked for, what the customer needs, the part,
@@ -481,14 +484,14 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 .record-pane.is-waiting .record-head h2 { color: var(--muted); font-weight: 600; }
 .record-start { margin: 0; max-width: 52ch; }
 .record-head h2 { margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: -.015em; overflow-wrap: anywhere; }
-.record-sub { margin: var(--s1) 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.record-sub .mono { color: var(--ink-soft); font-size: 12px; }
+.record-sub { margin: var(--s1) 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.record-sub .mono { color: var(--ink); font-size: 13px; font-weight: 500; }
 .record-glance { padding: var(--s1) var(--s7) var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2); }
 .record-glance:empty { display: none; }
-.glance-tile { min-width: 104px; max-width: 100%; padding: var(--s2) var(--s3); display: grid; gap: 1px; color: var(--ink); background: var(--surface-subtle); border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; line-height: 1.3; text-align: left; }
+.glance-tile { flex: 1 1 0; min-width: min-content; max-width: 190px; padding: var(--s2) var(--s3); display: grid; gap: 1px; color: var(--ink); background: var(--surface-subtle); border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; line-height: 1.3; text-align: left; }
 .glance-tile:hover { border-color: var(--faint); }
 .glance-tile strong { font-family: var(--mono); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.glance-tile span { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.glance-tile span { color: var(--muted); font-size: 11.5px; }
 .glance-tile.is-key { background: var(--gold-soft); border-color: color-mix(in srgb, var(--gold) 50%, var(--line)); }
 .glance-tile.is-key span { color: var(--gold-ink); }
 :root[data-theme="dark"] .glance-tile.is-key span { color: var(--gold); }
@@ -498,10 +501,10 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 .record-block { padding: var(--s4) 0 var(--s5); border-top: 1px solid var(--line); scroll-margin-top: 84px; }
 /* A field a tile jumps to clears the page's top bar the same way a block does. */
 .record-field[data-block] { scroll-margin-top: 84px; }
-.record-block > h3 { margin: 0 0 var(--s1); font-size: 13.5px; font-weight: 600; letter-spacing: -.005em; }
+.record-block > h3 { margin: 0 0 var(--s1); font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .record-field { padding: var(--s2) 0 0; }
 .record-field strong { display: block; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
-.record-field p { margin: 5px 0 0; color: var(--ink); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
+.record-field p { margin: 5px 0 0; color: var(--ink); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
 .record-field .router-steps { margin-top: var(--s2); }
 .record-quiet { margin: var(--s1) 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .record-block .text-button { margin-top: var(--s2); font-size: 12.5px; }
@@ -523,16 +526,29 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 .record-sa .record-sa-row { margin-top: 3px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .record-sa .record-sa-none { color: var(--muted); }
 .record-sa .record-sa-foot { margin-top: var(--s3); color: var(--muted); font-size: 11.5px; }
-.record-notes .record-notes-who { margin-top: 4px; font-weight: 600; }
+.record-notes .record-notes-who { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s3); font-size: 14px; font-weight: 600; }
+.record-notes .record-notes-count { color: var(--muted); font-size: 12px; font-weight: 400; }
+.record-notes .record-notes-chips { margin-top: var(--s3); display: flex; flex-wrap: wrap; gap: 6px; }
+.record-notes .record-notes-chip { display: inline-flex; align-items: baseline; gap: 5px; min-height: 26px; padding: 2px 9px; color: var(--ink-soft); background: var(--surface-subtle); border: 1px solid var(--line); border-radius: var(--radius-xs); cursor: pointer; font-size: 12px; white-space: nowrap; }
+.record-notes .record-notes-chip small { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.record-notes .record-notes-chip:hover { border-color: var(--faint); }
+.record-notes .record-notes-chip[aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-soft); border-color: transparent; font-weight: 600; }
+.record-notes .record-notes-chip[aria-pressed="true"] small { color: var(--accent); }
+.record-notes .record-notes-topic { margin-top: var(--s4); }
+.record-notes .record-notes-body > :first-child { margin-top: var(--s3); }
 .record-notes .record-notes-match { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .record-notes .record-notes-match.is-unconfirmed { margin-top: var(--s2); padding: var(--s2) var(--s3); color: var(--warning); background: var(--warning-soft); border-radius: var(--radius-sm); font-size: 12.5px; }
 :root[data-theme="dark"] .record-notes .record-notes-match.is-unconfirmed { color: var(--gold-ink); background: var(--gold-soft); }
 .record-notes .record-notes-group { margin-top: var(--s3); }
-.record-notes .record-notes-group > summary { color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.record-notes .record-notes-group > summary { padding: 3px 0; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.record-notes .record-notes-group > summary:hover { color: var(--ink); }
+.record-notes .record-notes-enduser > summary { color: var(--ink-soft); font-size: 12.5px; letter-spacing: 0; text-transform: none; }
+.record-notes .record-notes-enduser[open] > :not(summary) { margin-left: 2px; padding-left: var(--s4); border-left: 2px solid var(--line); }
 .record-notes .record-notes-enduser { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--line); }
-.record-notes .record-notes-list { margin: var(--s2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s2); }
-.record-notes .record-notes-text { display: block; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
-.record-notes .record-notes-source { display: block; margin-top: 1px; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.record-notes .record-notes-list { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.record-notes .record-notes-list > li { position: relative; padding-left: 14px; }
+.record-notes .record-notes-list > li::before { content: ""; position: absolute; left: 2px; top: .58em; width: 5px; height: 5px; background: var(--gold); border-radius: 50%; }
+.record-notes .record-notes-text { display: block; max-width: 74ch; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .record-notes .record-notes-none { color: var(--muted); }
 .record-notes .record-notes-foot { margin-top: var(--s3); color: var(--muted); font-size: 11.5px; }
 .record-notes .record-notes-stale { margin-top: var(--s2); padding: var(--s2) var(--s3); color: var(--warning); background: var(--warning-soft); border-radius: var(--radius-sm); font-size: 12.5px; }
@@ -542,9 +558,10 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 :root[data-theme="dark"] .history-table td.is-differ { color: var(--gold-ink); }
 .record-lookup { display: grid; gap: var(--s3); padding: var(--s4); margin: var(--s3) 0 var(--s2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 :root[data-theme="dark"] .record-lookup { background: var(--surface-subtle); }
-.record-lookup-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s2); }
-.record-lookup-head strong { color: var(--ink); font-size: 12.5px; letter-spacing: .01em; text-transform: none; }
-.record-lookup-head .toggle-chip { min-height: 24px; font-size: 11px; }
+#partHistoryBtn { margin-right: var(--s5); }
+.lookup-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3); }
+.lookup-label { flex: 0 0 76px; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.lookup-exact { min-height: 24px; margin-left: auto; font-size: 11px; }
 .lookup-groups { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .group-chip { min-height: 24px; padding: 1px var(--s2); font-size: 11.5px; }
 .lookup-chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
@@ -634,22 +651,31 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
   .source-summary { max-width: 220px; }
 }
 
-/* A laptop screen gives the list half the width, so its five columns fit and a lot number shows whole. */
-@media (max-width: 1500px) {
-  .reference-workspace { grid-template-columns: minmax(360px, 1fr) 10px var(--pane-w, minmax(0, 1fr)); }
-}
-
-/* Below this the record sits under the list instead of beside it. */
-@media (max-width: 1160px) {
+/* The page has one shape for each window width, whatever was searched. On a wide monitor the
+   record sits beside the list, with room for its two columns. Below that the record sits under
+   the list at full width and the page scrolls. */
+@media (max-width: 1799px) {
   .reference-workspace { height: auto; grid-template-columns: minmax(0, 1fr); }
   .resize-handle-x, .results > .resize-handle-y { display: none; }
-  .table-wrap { max-height: 44vh; }
+  /* With nothing open the list is the subject and takes most of the screen. */
+  .table-wrap { max-height: max(260px, calc(100vh - 384px)); }
+  /* With a record open the list steps back to about three lines, so the record starts on the
+     first screen. The button in the list's heading brings the long list back. */
+  .reference-workspace.has-record:not(.list-tall) .table-wrap { max-height: 190px; }
+  .reference-workspace.has-record .list-height:not([hidden]) { display: inline-flex; }
   .record-pane { overflow: visible; border-top: 1px solid var(--line-strong); }
   .record-head { position: static; }
+}
+
+@media (max-width: 1160px) {
   .welcome-shell { grid-template-columns: 1fr; max-width: 640px; gap: var(--s8); }
   .toolbar-secondary { grid-template-columns: 1fr 1fr; }
   .pricing-strip { grid-template-columns: 1fr; gap: var(--s3); }
   .stat-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 900px) {
+  .source-extra { display: none; }
 }
 
 @media (max-width: 680px) {

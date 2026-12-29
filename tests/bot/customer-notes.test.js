@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { customerNotesFile, notesBuiltOn, parseCustomerNote } from "../../bot/lib/customer-notes.js";
-import { buildCustomerNotesIndex, customerKey, customerName, customerNotesFor, factSource } from "../../customer-notes.js";
+import { buildCustomerNotesIndex, customerKey, customerName, customerNotesFor, NOTE_TOPICS, noteTopics, notesByTopic } from "../../customer-notes.js";
 
 // Invented customers and facts only.
 const note = (name, body) => `---\ncustomer: ${JSON.stringify(name)}\nconfirmed_facts: 2\n---\n\n# ${name}\n\n1 open\n\n## What we know\n\n${body}\n\n## Open (1)\n\n- [[T-9|#9 A ticket]] · new\n\n---\n\n*Generated 2026-01-05 from the ledger.*\n`;
@@ -18,14 +18,14 @@ test("a customer note gives its confirmed facts, by kind, as plain words", () =>
     "",
     "### Notes",
     "",
-    "- Part numbers appear as DRAWING NO. *(fact 14, 2026-01-04)*",
+    "- Part numbers appear as ITEM CODE. *(fact 14, 2026-01-04)*",
   ].join("\n")), "Acme Valve (customer).md");
   assert.equal(parsed.name, "Acme Valve");
   assert.deepEqual(parsed.skipped, []);
   assert.deepEqual(parsed.facts, [
     { id: 12, kind: "requirement", text: "Certs show the lot number; a miss drew a $50 charge.", date: "2026-01-02", source: "ticket #40" },
     { id: 13, kind: "contact", text: "Invoices go to ap@acme.example.", date: "2026-01-03", source: "Access customer note · ticket #7" },
-    { id: 14, kind: "note", text: "Part numbers appear as DRAWING NO.", date: "2026-01-04", source: "" },
+    { id: 14, kind: "note", text: "Part numbers appear as ITEM CODE.", date: "2026-01-04", source: "" },
   ]);
 });
 
@@ -219,11 +219,6 @@ test("a file with bad rows keeps only the facts the page can show", () => {
   assert.equal(buildCustomerNotesIndex({ customers: "x" }).facts, 0);
 });
 
-test("where a fact came from, in a few words", () => {
-  assert.equal(factSource({ id: 12, date: "2026-01-02", source: "#40" }, (value) => `on ${value}`), "Fact 12 · on 2026-01-02 · #40");
-  assert.equal(factSource({ id: null, date: "", source: "" }), "");
-});
-
 test("a long fact is kept whole, so a customer with one long requirement still has notes", () => {
   const long = "Bag each part. ".repeat(200).trim();
   const index = buildCustomerNotesIndex({ customers: [{ name: "Juno Fittings", facts: [{ id: 3, kind: "requirement", text: long }] }] });
@@ -280,4 +275,148 @@ test("a letter outside A to Z is part of the name, never dropped", () => {
   const both = buildCustomerNotesIndex({ customers: [{ name: "Éon Fixtures", facts: [fact(1, "note")] }, { name: "On Fixtures", facts: [fact(2, "note")] }] });
   assert.equal(customerNotesFor({ customer: "ON FIXTURES" }, both).customer.count, 1);
   assert.equal(customerNotesFor({ customer: "EON FIXTURES" }, both).customer.count, 1);
+});
+
+const laidNote = (id, kind, words) => ({ id, kind, text: words, date: "", source: "" });
+
+test("a note is placed by the step of the job its words name", () => {
+  const first = (kind, words) => noteTopics(laidNote(1, kind, words))[0];
+  assert.equal(first("requirement", "Acknowledge every PO in the supplier portal within two days."), "order");
+  assert.equal(first("requirement", "Wipe test only, no particle count or NVR."), "clean");
+  assert.equal(first("requirement", "Double bag in nylon and label each bag."), "pack");
+  assert.equal(first("requirement", "List every serial number on the cert."), "paper");
+  assert.equal(first("terms", "Ship UPS Ground on the customer's account."), "ship");
+  assert.equal(first("terms", "Net 30, approved 1/2/26."), "bill");
+  assert.equal(first("requirement", "Report an NCR before any rework."), "problem");
+  // A contact is a person to reach, whatever the sentence about them says.
+  assert.deepEqual(noteTopics(laidNote(1, "contact", "Pat handles shipping and invoices.")), ["people"]);
+  // "Clean" alone places a note only when nothing more telling does.
+  assert.deepEqual(noteTopics(laidNote(1, "requirement", "Clean to the customer's own standard.")), ["clean"]);
+  assert.equal(first("requirement", "Precision-cleaned job certs carry the customer's wording."), "paper");
+  // No word places it: it is still listed, under General.
+  assert.deepEqual(noteTopics(laidNote(1, "note", "Formerly Bolt Design.")), ["general"]);
+  assert.deepEqual(noteTopics(laidNote(1, "note", "")), ["general"]);
+  assert.deepEqual(noteTopics(null), []);
+  // What a tag must carry is a label rule, and who may clean is a cleaning rule.
+  assert.equal(first("requirement", "Tags carry the part number, working pressure and test date."), "pack");
+  assert.equal(first("requirement", "Only techs certified on form 12 (the one-wipe, one-inspection method) may clean these; the customer wants the signed forms."), "clean");
+  // A word inside another word does not count: "upside" is not UPS, "capital" is not a cap.
+  assert.deepEqual(noteTopics(laidNote(1, "note", "The upside is capital.")), ["general"]);
+});
+
+test("notes are laid out under the steps of a job, each once, and the same words show once", () => {
+  const both = laidNote(2, "requirement", "Ship with the cert, the test report and the pack slip.");
+  // A "test report" and a "pack slip" are paperwork: neither makes the note a cleaning or packaging one.
+  assert.deepEqual(noteTopics(both), ["paper", "ship"]);
+  const facts = [laidNote(1, "terms", "Ship UPS Ground."), both, laidNote(3, "contact", "Pat is the buyer."), laidNote(4, "note", "Formerly Bolt Design."), laidNote(5, "requirement", "Ship on Fridays only.")];
+  const laid = notesByTopic(facts);
+  // Headings come in the order a job runs, and only those with something under them.
+  assert.deepEqual(laid.map((topic) => topic.key), ["paper", "ship", "general", "people"]);
+  assert.deepEqual(laid.map((topic) => topic.label), ["Certs and paperwork", "Shipping", "General", "Contacts"]);
+  // Each note sits under one heading, and none is dropped: the counts add up to the total.
+  assert.deepEqual(laid.flatMap((topic) => topic.facts.map((item) => item.id)).sort(), [1, 2, 3, 4, 5]);
+  assert.equal(laid.reduce((sum, topic) => sum + topic.facts.length, 0), facts.length);
+  // Under a heading a requirement comes before a term.
+  assert.deepEqual(laid.find((topic) => topic.key === "ship").facts.map((item) => item.id), [5, 1]);
+  assert.deepEqual(notesByTopic([]), []);
+  assert.deepEqual(notesByTopic(null), []);
+
+  // The ledger can hold the same note twice, as a term and as a note: the line shows it once.
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Moss Tool", facts: [
+    { id: 1, kind: "terms", text: "Closed every Friday." }, { id: 2, kind: "note", text: "Closed every Friday." }, { id: 3, kind: "requirement", text: "Bag each part." },
+  ] }, { name: "Nova Launch", facts: [{ id: 4, kind: "requirement", text: "Bag each part." }, { id: 5, kind: "requirement", text: "Bag each part." }] }] });
+  const moss = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
+  assert.equal(moss.customer.count, 2);
+  assert.deepEqual(moss.customer.groups.flatMap((group) => group.facts.map((item) => item.id)), [3, 1]);
+  assert.deepEqual(moss.endUser.facts.map((item) => item.id), [4]);
+});
+
+test("the notes a review found under the wrong step land where their reader looks", () => {
+  const first = (kind, words) => noteTopics(laidNote(1, kind, words))[0];
+  // What the cert must say, even when the sentence also says "label".
+  assert.equal(first("requirement", "Print the cure date on every C of C, above the signature."), "paper");
+  // What is rejectable is an inspection rule; what a reject costs is a billing rule.
+  assert.equal(first("requirement", "Any discoloration found on a part makes it rejectable."), "clean");
+  assert.equal(first("terms", "The customer is billed a flat fee for every part it rejects."), "bill");
+  assert.equal(first("terms", "Reworks are charged."), "bill");
+  assert.equal(first("requirement", "Two failed tests in a row mean an NCR and a hold. Extra cleaning is billable."), "problem");
+  // Turnaround and capacity are settled at the order, whatever else the sentence mentions.
+  assert.equal(first("terms", "Standard turnaround is 9 days from arrival, with pickup on day 10."), "order");
+  assert.equal(first("terms", "Leak checks run 4 business days for up to 5 lines per drop-off."), "order");
+  assert.equal(first("terms", "The customer has a 7 lines per day maximum."), "order");
+  // A note that only says how the customer writes its POs is an order note, not a loose one.
+  assert.equal(first("note", "The customer uses 6-digit PO numbers."), "order");
+  assert.equal(first("note", "Its part numbers appear as ITEM CODE on its POs."), "order");
+  // What receiving does when a job comes in has its own step.
+  assert.equal(first("requirement", "Receiving photographs every crate as received, lid on and lid off."), "receive");
+});
+
+test("every topic a note can land under has a heading and a short name", () => {
+  const keys = NOTE_TOPICS.map((topic) => topic.key);
+  assert.equal(new Set(keys).size, keys.length);
+  for (const topic of NOTE_TOPICS) assert.ok(topic.label && topic.short);
+  for (const words of ["Net 30.", "Bag it.", "Formerly Bolt.", "Wipe test.", "Ship it.", "NCR.", "Cert.", "Quote it."]) {
+    for (const key of noteTopics(laidNote(1, "note", words))) assert.ok(keys.includes(key), key);
+  }
+  assert.ok(keys.includes("people"));
+});
+
+test("a requirement is never lost to the same words filed under another kind", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Moss Tool", facts: [{ id: 1, kind: "terms", text: "Bag each part." }, { id: 2, kind: "requirement", text: "Bag each part." }, { id: 3, kind: "note", text: "Closed Fridays." }] },
+    { name: "Nova Launch", facts: [{ id: 4, kind: "terms", text: "Cap every port." }, { id: 5, kind: "requirement", text: "Cap every port." }] },
+  ] });
+  const found = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
+  // The customer's own notes: the words show once, as the requirement.
+  assert.equal(found.customer.count, 2);
+  assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => [item.id, item.kind])), [[2, "requirement"], [3, "note"]]);
+  // The end user's requirement is still offered.
+  assert.deepEqual(found.endUser.facts.map((item) => item.id), [5]);
+});
+
+test("two notes are one only when they read the same on the page", () => {
+  // A note is a quality record: a capital letter or a unit can change what it requires.
+  const texts = ['Print "abc" on every label.', 'Print "ABC" on every label.', "Bake at 5 mT for one hour.", "Bake at 5 MT for one hour.", "Tag each lot.", "Tag each lot.", "Tag  each lot."];
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Moss Tool", facts: texts.map((text, at) => ({ id: at + 1, kind: "requirement", text })) },
+    { name: "Nova Launch", facts: texts.map((text, at) => ({ id: at + 11, kind: "requirement", text })) },
+  ] });
+  const found = customerNotesFor({ customer: "MOSS TOOL", endUser: "NOVA LAUNCH" }, index);
+  // The last three read the same: the page shows a run of spaces as one space.
+  assert.equal(found.customer.count, 5);
+  assert.deepEqual(found.customer.groups.flatMap((group) => group.facts.map((item) => item.id)).sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+  assert.deepEqual(found.endUser.facts.map((item) => item.id), [11, 12, 13, 14, 15]);
+});
+
+test("from the ledger's note to the page, notes that read differently both survive", () => {
+  // The whole path: the ledger's Markdown, the notes file built from it, the page's lookup.
+  const parsed = parseCustomerNote(note("Acme Valve", [
+    "### Requirements",
+    "",
+    '- Print "abc" on every label. *(fact 21, 2026-01-02)*',
+    '- Print "ABC" on every label. *(fact 22, 2026-01-02)*',
+    "- Bake at 5 mT for one hour. *(fact 23, 2026-01-02)*",
+    "- Bake at 5 MT for one hour. *(fact 24, 2026-01-02)*",
+    "- Tag each lot. *(fact 25, 2026-01-02)*",
+    "- Tag  each   lot. *(fact 26, 2026-01-02)*",
+    "",
+    "### Terms",
+    "",
+    "- Tag each lot. *(fact 27, 2026-01-02)*",
+  ].join("\n")), "Acme Valve (customer).md");
+  assert.deepEqual(parsed.skipped, []);
+  // Markdown does not keep a run of spaces, and neither does the notes file: 25 and 26 are the same words there.
+  assert.equal(parsed.facts.find((item) => item.id === 26).text, "Tag each lot.");
+  const { file } = customerNotesFile([parsed], { asOf: "2026-01-05", source: "test" });
+  const found = customerNotesFor({ customer: "ACME VALVE" }, buildCustomerNotesIndex(file));
+  const shown = found.customer.groups.flatMap((group) => group.facts.map((item) => [item.id, item.kind, item.text]));
+  // Every note that reads differently is there, unchanged; the one repeated note shows once, as the requirement.
+  assert.deepEqual(shown, [
+    [21, "requirement", 'Print "abc" on every label.'],
+    [22, "requirement", 'Print "ABC" on every label.'],
+    [23, "requirement", "Bake at 5 mT for one hour."],
+    [24, "requirement", "Bake at 5 MT for one hour."],
+    [25, "requirement", "Tag each lot."],
+  ]);
+  assert.equal(found.customer.count, 5);
 });
