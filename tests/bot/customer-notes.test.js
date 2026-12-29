@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { customerNotesFile, notesBuiltOn, parseCustomerNote } from "../../bot/lib/customer-notes.js";
-import { buildCustomerNotesIndex, customerKey, customerName, customerNotesFor, factSource } from "../../customer-notes.js";
+import { buildCustomerNotesIndex, customerKey, customerName, customerNotesFor } from "../../customer-notes.js";
 
 // Invented customers and facts only.
 const note = (name, body) => `---\ncustomer: ${JSON.stringify(name)}\nconfirmed_facts: 2\n---\n\n# ${name}\n\n1 open\n\n## What we know\n\n${body}\n\n## Open (1)\n\n- [[T-9|#9 A ticket]] · new\n\n---\n\n*Generated 2026-01-05 from the ledger.*\n`;
@@ -217,11 +217,6 @@ test("a file with bad rows keeps only the facts the page can show", () => {
   assert.deepEqual(group.facts, [{ id: null, kind: "note", text: "kept", date: "", source: "5" }]);
   assert.equal(buildCustomerNotesIndex(null).facts, 0);
   assert.equal(buildCustomerNotesIndex({ customers: "x" }).facts, 0);
-});
-
-test("where a fact came from, in a few words", () => {
-  assert.equal(factSource({ id: 12, date: "2026-01-02", source: "#40" }, (value) => `on ${value}`), "Fact 12 · on 2026-01-02 · #40");
-  assert.equal(factSource({ id: null, date: "", source: "" }), "");
 });
 
 test("a long fact is kept whole, so a customer with one long requirement still has notes", () => {

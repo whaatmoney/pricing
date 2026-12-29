@@ -1,7 +1,7 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
-import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228d";
-import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
+import { buildCustomerNotesIndex, customerNotesFor } from "./customer-notes.js?v=20261228e";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228e";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -1940,12 +1940,12 @@ function renderRecordCustomerNotes(record) {
   const line = (className, text) => { const p = document.createElement("p"); p.className = className; p.textContent = text; section.append(p); return p; };
   const list = (facts) => {
     const ul = document.createElement("ul"); ul.className = "record-notes-list";
-    const recorded = (fact) => factSource(fact, (date) => `recorded ${formatDate(date)}`);
+    // Each note is its own words and nothing else: the ledger's fact number, date and ticket
+    // numbers are for keeping the ledger, not for reading the note.
     for (const fact of facts) {
       const li = document.createElement("li");
       const body = document.createElement("span"); body.className = "record-notes-text"; body.textContent = fact.text;
-      const source = document.createElement("span"); source.className = "record-notes-source"; source.textContent = recorded(fact);
-      li.append(body, source);
+      li.append(body);
       ul.append(li);
     }
     return ul;

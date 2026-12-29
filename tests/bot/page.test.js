@@ -95,3 +95,10 @@ test("classes the old layout used are gone from the page and the stylesheet", ()
     assert.ok(!html.includes(name) && !css.includes(name) && !app.includes(name), `${name} is gone`);
   }
 });
+
+test("a customer note shows its own words, without the ledger's fact number, date or tickets", () => {
+  const start = app.indexOf("function renderRecordCustomerNotes");
+  const drawn = app.slice(start, app.indexOf("\nfunction ", start + 10));
+  assert.ok(start > 0 && drawn.includes("fact.text"));
+  for (const field of ["fact.id", "fact.date", "fact.source"]) assert.ok(!drawn.includes(field), field);
+});

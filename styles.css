@@ -532,7 +532,6 @@ td.number.is-zero { color: var(--faint); font-weight: 500; }
 .record-notes .record-notes-enduser { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--line); }
 .record-notes .record-notes-list { margin: var(--s2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s2); }
 .record-notes .record-notes-text { display: block; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
-.record-notes .record-notes-source { display: block; margin-top: 1px; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
 .record-notes .record-notes-none { color: var(--muted); }
 .record-notes .record-notes-foot { margin-top: var(--s3); color: var(--muted); font-size: 11.5px; }
 .record-notes .record-notes-stale { margin-top: var(--s2); padding: var(--s2) var(--s3); color: var(--warning); background: var(--warning-soft); border-radius: var(--radius-sm); font-size: 12.5px; }

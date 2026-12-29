@@ -180,8 +180,3 @@ export function customerNotesFor(record, index) {
   }
   return { customer, endUser };
 }
-
-// Where one fact came from, in a few words.
-export function factSource(fact, formatDate = (value) => value) {
-  return [fact.id ? `Fact ${fact.id}` : "", fact.date ? formatDate(fact.date) : "", fact.source].filter(Boolean).join(" · ");
-}
