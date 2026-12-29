@@ -54,6 +54,9 @@ test("the page and the code ask for the same build of each other", () => {
   const stamp = (text, name) => text.match(new RegExp(`${name}\\?v=(\\w+)`))?.[1];
   assert.ok(stamp(html, "app\\.js"));
   assert.equal(stamp(html, "app\\.js"), stamp(html, "styles\\.css"));
+  // The modules the layout is built from carry the page's stamp too, so a browser holding an
+  // earlier app.js or an earlier module never mixes the two.
+  for (const name of ["record-view\\.js", "customer-notes\\.js"]) assert.equal(stamp(app, name), stamp(html, "app\\.js"), name);
 });
 
 test("the first screen reads search, then filters, then the list, then the record, then prices", () => {

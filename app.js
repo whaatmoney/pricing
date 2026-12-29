@@ -1,6 +1,6 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
-import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228b";
+import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228d";
 import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -379,9 +379,12 @@ async function loadSurfaceArea(info) {
 // The ticket ledger's customer notes ride beside the export when the hosted copy has them. They
 // are an extra, like surface area: missing or unreadable, the page works as before without them.
 async function loadCustomerNotes(info) {
-  if (!/^[\w.-]+$/.test(info?.file || "")) return;
+  // No notes file named: this copy has none, and the record shows no customer section.
+  if (info == null || info.file == null || info.file === "") return;
   const records = state.records;
   try {
+    // A file that is named but is not one this page will fetch is a failed load, and is said so.
+    if (typeof info.file !== "string" || !/^[\w.-]+$/.test(info.file)) throw new Error("the notes file has a name this page does not load");
     const response = await fetch(`./data/${info.file}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const file = JSON.parse(await readMaybeGzip(await response.arrayBuffer()));
@@ -579,10 +582,23 @@ function narrowToTypedWorkOrder(hiddenFeeLines) {
   const search = $("q").value.trim();
   const found = typedWorkOrder(state.filtered, search);
   if (!found) {
+    // The work order exists, but the other filters leave none of its lines (a date range, or
+    // every line a hidden fee). The lines that remain only mention its digits: they are held
+    // back like any other mention, and the note says why the work order itself is not here.
+    const elsewhere = typedWorkOrder(state.records, search);
+    if (elsewhere) {
+      const showAll = state.mentionsFor === elsewhere.key;
+      state.typedWo = { key: elsewhere.key, labels: elsewhere.labels, excluded: true, others: state.filtered.length, partLines: partNumberLines(state.filtered, elsewhere.key), showAll };
+      if (!showAll) {
+        state.hiddenFees = typedWorkOrder(hiddenFeeLines, search)?.own.length || 0;
+        state.filtered = [];
+      }
+      return;
+    }
     // Five digits is a work order number here. When none matches, the list says so, because the
     // lines it shows only carry those digits somewhere else.
     const key = workOrderKey(search);
-    if (/^\d{5}$/.test(key) && state.filtered.length && !typedWorkOrder(state.records, search)) {
+    if (/^\d{5}$/.test(key) && state.filtered.length) {
       state.typedWo = { key, missing: true, partLines: partNumberLines(state.filtered, key), others: state.filtered.length };
     }
     return;
@@ -595,6 +611,14 @@ function narrowToTypedWorkOrder(hiddenFeeLines) {
   if (showAll) state.limit = Math.max(state.limit, found.own.length + PAGE_SIZE);
   // The hidden-fee count follows the list: only that work order's fee lines.
   if (!showAll) state.hiddenFees = typedWorkOrder(hiddenFeeLines, search)?.own.length || 0;
+}
+
+// After a sort, a typed work order's own lines still come first and the mentions after them,
+// each part in the new order. The note above the list says so, and it stays true.
+function keepTypedWorkOrderFirst() {
+  if (!state.typedWo?.showAll || state.typedWo.excluded) return;
+  const found = typedWorkOrder(state.filtered, $("q").value.trim());
+  if (found) state.filtered = [...found.own, ...found.others];
 }
 
 // Says in words what the other lines are: the part's own lines when the typed number is also a
@@ -621,7 +645,11 @@ function renderSearchNote() {
   }
   const one = typed.others === 1;
   const orders = `work order${typed.labels.length === 1 ? "" : "s"} ${typed.labels.slice(0, 3).join(" and ")}`;
-  text.textContent = typed.showAll
+  if (typed.excluded) {
+    const gone = `${orders[0].toUpperCase()}${orders.slice(1)} ${typed.labels.length === 1 ? "has" : "have"} no lines under the filters set here.`;
+    text.textContent = !typed.others ? gone : typed.showAll ? `${gone} Listed: ${otherLinesWording(typed)}.` : `${gone} On other work orders, ${otherLinesWording(typed)}.`;
+    if (!typed.others) { note.replaceChildren(text); note.hidden = false; return; }
+  } else text.textContent = typed.showAll
     ? `${orders[0].toUpperCase()}${orders.slice(1)} ${typed.labels.length === 1 ? "is" : "are"} listed first. After ${typed.labels.length === 1 ? "it" : "them"}: ${otherLinesWording(typed)}.`
     : `Showing ${orders}. On other work orders, ${otherLinesWording(typed)}.`;
   const button = document.createElement("button");
@@ -1209,7 +1237,7 @@ function buildTableHead() {
     const button = document.createElement("button"); button.type = "button"; button.textContent = label; button.dataset.field = field;
     button.addEventListener("click", () => {
       state.sort.direction = state.sort.field === field ? -state.sort.direction : (field === "date" || field === "price" ? -1 : 1);
-      state.sort.field = field; sortFiltered(); renderTable(); revealSelectedRow(); updateSortHeaders();
+      state.sort.field = field; sortFiltered(); keepTypedWorkOrderFirst(); renderTable(); revealSelectedRow(); updateSortHeaders();
     });
     const grip = document.createElement("div");
     grip.className = "col-resizer";
@@ -1613,6 +1641,8 @@ function renderRecordPane(record, waiting = false) {
     block("part", "The part",
       field("Line description", el("p", "", record.description || "—")),
       record.part ? field("Part ID", el("p", "", record.part)) : null,
+      // Every line says its price here, a zero or a credit included, and says when it has none.
+      field("Unit price", el("p", "", Number.isFinite(record.price) ? formatMoney(record.price) : "No price on this line")),
       renderRecordSurfaceArea(record)),
     block("ran", "How it ran",
       record.process ? field("Process", el("p", "", record.process)) : null,
