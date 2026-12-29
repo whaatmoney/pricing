@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { customerNotesFile, notesBuiltOn, parseCustomerNote } from "../../bot/lib/customer-notes.js";
+import { buildCustomerNotesIndex, customerKey, customerName, customerNotesFor, factSource } from "../../customer-notes.js";
+
+// Invented customers and facts only.
+const note = (name, body) => `---\ncustomer: ${JSON.stringify(name)}\nconfirmed_facts: 2\n---\n\n# ${name}\n\n1 open\n\n## What we know\n\n${body}\n\n## Open (1)\n\n- [[T-9|#9 A ticket]] · new\n\n---\n\n*Generated 2026-01-05 from the ledger.*\n`;
+
+test("a customer note gives its confirmed facts, by kind, as plain words", () => {
+  const parsed = parseCustomerNote(note("Acme Valve", [
+    "### Requirements",
+    "",
+    "- Certs show the lot number; a miss drew a \\$50 charge. *(fact 12, 2026-01-02 · [[T-40|#40]])*",
+    "",
+    "### Contacts",
+    "",
+    "- Invoices go to ap@acme.example. *(fact 13, 2026-01-03 · Company DB note, customer [[T-7|#7]])*",
+    "",
+    "### Notes",
+    "",
+    "- Part numbers appear as DRAWING NO. *(fact 14, 2026-01-04)*",
+  ].join("\n")), "Acme Valve (customer).md");
+  assert.equal(parsed.name, "Acme Valve");
+  assert.deepEqual(parsed.skipped, []);
+  assert.deepEqual(parsed.facts, [
+    { id: 12, kind: "requirement", text: "Certs show the lot number; a miss drew a $50 charge.", date: "2026-01-02", source: "ticket #40" },
+    { id: 13, kind: "contact", text: "Invoices go to ap@acme.example.", date: "2026-01-03", source: "Access customer note · ticket #7" },
+    { id: 14, kind: "note", text: "Part numbers appear as DRAWING NO.", date: "2026-01-04", source: "" },
+  ]);
+});
+
+test("a fact's source keeps its tickets and nothing else the ledger wrote there", () => {
+  const parsed = parseCustomerNote(note("Acme Valve", [
+    "### Requirements",
+    "",
+    "- One. *(fact 1, 2026-01-02 · [[T-22|#22]], [[T-466|#466]], [[T-22|#22]])*",
+    "- Two. *(fact 2, 2026-01-02 · 01-01 Meeting- Acme kickoff.md)*",
+    "- Three. *(fact 3, 2026-01-02 · Pat, chat 1/2; [[T-5|#5]])*",
+  ].join("\n")));
+  assert.deepEqual(parsed.facts.map((fact) => fact.source), ["tickets #22, #466", "", "ticket #5"]);
+});
+
+test("proposed and retired facts are left out, and counted", () => {
+  const parsed = parseCustomerNote(note("Acme Valve", [
+    "### Terms",
+    "",
+    "- Net 30. *(fact 20, 2026-01-02 · [[T-41|#41]])*",
+    "",
+    "> [!question]- Proposed by a sweep, not confirmed (1)",
+    "> - Always will call. *(terms, fact 21)*",
+    "",
+    "> [!note]- Retired (1)",
+    "> - Net 45. *(terms, fact 19)*",
+  ].join("\n")));
+  assert.deepEqual(parsed.facts.map((fact) => fact.id), [20]);
+  assert.equal(parsed.held, 2);
+  assert.deepEqual(parsed.skipped, []);
+});
+
+test("a line that does not read as a fact is reported, not dropped in silence", () => {
+  const parsed = parseCustomerNote(note("Acme Valve", [
+    "### Requirements",
+    "",
+    "- A fact with no fact number.",
+    "",
+    "### Preferences",
+    "",
+    "- Likes blue bags. *(fact 30, 2026-01-02)*",
+  ].join("\n")), "a.md");
+  assert.deepEqual(parsed.facts, []);
+  assert.deepEqual(parsed.skipped.map((item) => item.reason), ["not written as a fact", "under a heading this reader does not know: Preferences"]);
+});
+
+test("a note with no facts section, and a file that is not a customer note", () => {
+  assert.deepEqual(parseCustomerNote("---\ncustomer: \"Acme Valve\"\n---\n\n# Acme Valve\n\n## Open (0)\n").facts, []);
+  assert.equal(parseCustomerNote("# Just a page\n"), null);
+  assert.equal(parseCustomerNote("---\ntags:\n  - x\n---\n"), null);
+});
+
+test("the day the ledger built its notes", () => {
+  assert.equal(notesBuiltOn("---\nbuilt: 2026-01-05\ntickets: 9\n---\n\n# Ledger\n"), "2026-01-05");
+  assert.equal(notesBuiltOn("# Ledger\n"), "");
+});
+
+test("the table carries listed matches, and reports a match for a customer with no facts", () => {
+  const customers = [{ name: "Acme Valve", facts: [{ id: 1, kind: "note", text: "x", date: "2026-01-02", source: "" }] }];
+  const { file, unused } = customerNotesFile(customers, {
+    asOf: "2026-01-05", source: "test",
+    matches: { "Acme Valve": [{ name: "ACME VALVE & FITTING", confirmed: false }, { name: " " }], "Nobody Corp": [{ name: "NOBODY", confirmed: true }] },
+  });
+  assert.equal(file.kind, "customer-notes");
+  assert.equal(file.version, 1);
+  assert.deepEqual(file.customers[0].matches, [{ name: "ACME VALVE & FITTING", confirmed: false }]);
+  assert.deepEqual(unused, ["Nobody Corp"]);
+});
+
+test("a customer's key drops the company form and punctuation, and nothing else", () => {
+  assert.equal(customerKey("Acme Mfg, LLC"), customerKey("ACME MFG"));
+  assert.equal(customerKey("Acme Corp."), customerKey("ACME CORPORATION"));
+  assert.equal(customerKey("B&D Tool Co., Inc."), customerKey("B & D TOOL"));
+  assert.equal(customerKey("Acme/Bolt Supply"), customerKey("ACME BOLT SUPPLY"));
+  assert.notEqual(customerKey("Acme"), customerKey("Acme Valve"));
+  assert.notEqual(customerKey("Acme Company Stores"), customerKey("Acme Stores"));
+  assert.equal(customerKey(null), "");
+  assert.deepEqual(customerName("Acme Mfg Co., Inc."), { key: "ACMEMFG", form: "CO INC" });
+  assert.deepEqual(customerName("Acme L.L.C."), { key: "ACME", form: "LLC" });
+  assert.deepEqual(customerName("Acme Incorporated"), customerName("ACME, INC"));
+});
+
+const fact = (id, kind, text = `fact ${id}`) => ({ id, kind, text, date: "2026-01-02", source: `#${id}` });
+const FILE = {
+  kind: "customer-notes", version: 1, asOf: "2026-01-05",
+  customers: [
+    { name: "Acme Valve", facts: [fact(1, "terms"), fact(2, "requirement"), fact(3, "contact"), fact(4, "requirement")] },
+    { name: "Bolt Space", facts: [fact(5, "requirement"), fact(6, "terms")], matches: [{ name: "BOLT SPACE EXPLORATION", confirmed: false }] },
+    { name: "Cog Launch", facts: [fact(7, "requirement"), fact(8, "contact")], matches: [{ name: "COG LAUNCH ALLIANCE", confirmed: true }] },
+    { name: "Dyne Only Terms", facts: [fact(9, "terms")] },
+  ],
+};
+
+test("a line shows its own customer's notes, grouped in the page's order", () => {
+  const index = buildCustomerNotesIndex(FILE);
+  assert.equal(index.customers, 4);
+  assert.equal(index.facts, 9);
+  const { customer, endUser } = customerNotesFor({ customer: "ACME VALVE, INC.", endUser: "N/A" }, index);
+  assert.equal(customer.name, "Acme Valve");
+  assert.equal(customer.matchedFrom, "");
+  assert.equal(customer.count, 4);
+  assert.deepEqual(customer.groups.map((group) => [group.label, group.facts.map((item) => item.id)]), [["Requirements", [2, 4]], ["Terms", [1]], ["Contacts", [3]]]);
+  assert.equal(endUser, null);
+});
+
+test("a customer that only shares a word, or is not in the ledger, gets nothing", () => {
+  const index = buildCustomerNotesIndex(FILE);
+  for (const name of ["ACME", "ACME VALVE WEST", "BOLT", "", null]) assert.equal(customerNotesFor({ customer: name }, index).customer, null, String(name));
+  assert.deepEqual(customerNotesFor(null, index), { customer: null, endUser: null });
+  assert.deepEqual(customerNotesFor({ customer: "ACME VALVE" }, null), { customer: null, endUser: null });
+});
+
+test("a listed match joins, and says whether a person has confirmed it", () => {
+  const index = buildCustomerNotesIndex(FILE);
+  const proposed = customerNotesFor({ customer: "BOLT SPACE EXPLORATION" }, index).customer;
+  assert.deepEqual([proposed.name, proposed.matchedFrom, proposed.confirmed], ["Bolt Space", "BOLT SPACE EXPLORATION", false]);
+  const settled = customerNotesFor({ customer: "Cog Launch-Alliance" }, index).customer;
+  assert.deepEqual([settled.name, settled.matchedFrom, settled.confirmed], ["Cog Launch", "COG LAUNCH ALLIANCE", true]);
+});
+
+test("the end user's requirements show when it is a different customer with a settled name", () => {
+  const index = buildCustomerNotesIndex(FILE);
+  const found = customerNotesFor({ customer: "ACME VALVE", endUser: "COG LAUNCH ALLIANCE" }, index);
+  assert.equal(found.endUser.name, "Cog Launch");
+  assert.deepEqual(found.endUser.facts.map((item) => item.id), [7]);
+  // The same customer twice is shown once.
+  assert.equal(customerNotesFor({ customer: "COG LAUNCH", endUser: "Cog Launch" }, index).endUser, null);
+  // An end user with terms only has nothing that applies to its supplier's order.
+  assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: "DYNE ONLY TERMS" }, index).endUser, null);
+  // A proposed match is not used for an end user.
+  assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: "BOLT SPACE EXPLORATION" }, index).endUser, null);
+  // Cells that name nobody.
+  for (const cell of ["N/A", "n/a", "NONE", "TBD", "", null]) assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: cell }, index).endUser, null, String(cell));
+  // The end user shows even when the line's own customer has no notes.
+  assert.equal(customerNotesFor({ customer: "UNKNOWN SHOP", endUser: "COG LAUNCH" }, index).endUser.name, "Cog Launch");
+});
+
+test("two ledger names for one customer are shown together; a match never takes a customer's own name", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Echo Mfg", facts: [fact(1, "note")] },
+    { name: "Echo Mfg, LLC", facts: [fact(2, "terms")] },
+    { name: "Fern Tool", facts: [fact(3, "note")], matches: [{ name: "ECHO MFG", confirmed: true }, { name: "SHARED NAME", confirmed: true }] },
+    { name: "Gale Works", facts: [fact(4, "note")], matches: [{ name: "Shared Name", confirmed: true }] },
+  ] });
+  const echo = customerNotesFor({ customer: "ECHO MFG" }, index).customer;
+  assert.equal(echo.name, "Echo Mfg");
+  assert.equal(echo.count, 2);
+  assert.equal(customerNotesFor({ customer: "SHARED NAME" }, index).customer, null);
+  assert.equal(index.customers, 3);
+});
+
+test("two companies that differ only in their company form keep their own notes", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Jet Engineering Corp", facts: [fact(1, "contact")] },
+    { name: "Jet Engineering LLC", facts: [fact(2, "terms")] },
+    { name: "Kite Design", facts: [fact(3, "note")] },
+    { name: "Kite Design, LLC", facts: [fact(4, "terms")] },
+  ] });
+  assert.equal(index.customers, 3);
+  const ids = (name) => customerNotesFor({ customer: name }, index).customer?.groups.flatMap((group) => group.facts.map((item) => item.id)) ?? null;
+  assert.deepEqual(ids("JET ENGINEERING CORPORATION"), [1]);
+  assert.deepEqual(ids("JET ENGINEERING LLC"), [2]);
+  // No form, or a third form: it could be either company, so it joins to neither.
+  assert.equal(ids("JET ENGINEERING"), null);
+  assert.equal(ids("JET ENGINEERING INC"), null);
+  // One form between the two names: one customer, whatever form the export writes.
+  assert.deepEqual(ids("KITE DESIGN, LLC"), [4, 3]);
+  assert.deepEqual(ids("KITE DESIGN"), [4, 3]);
+  // The end user rule keeps them apart too.
+  assert.deepEqual(customerNotesFor({ customer: "KITE DESIGN", endUser: "JET ENGINEERING" }, index).endUser, null);
+});
+
+test("a match is the export's name in full, company form included", () => {
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Lark", facts: [fact(1, "note")], matches: [{ name: "LARK TECHNOLOGIES US INC", confirmed: true }] }] });
+  assert.equal(customerNotesFor({ customer: "Lark Technologies US, Inc." }, index).customer.name, "Lark");
+  assert.equal(customerNotesFor({ customer: "LARK TECHNOLOGIES US LLC" }, index).customer, null);
+  assert.equal(customerNotesFor({ customer: "LARK TECHNOLOGIES US" }, index).customer, null);
+});
+
+test("a file with bad rows keeps only the facts the page can show", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    null,
+    { name: "", facts: [fact(1, "note")] },
+    { name: "Hale Seals", facts: "nope" },
+    { name: "Iris Pumps", facts: [null, { kind: "gossip", text: "x" }, { kind: "note", text: "  " },
+      { id: "7", kind: "note", text: " kept ", date: "2026-02-30", source: 5 }] },
+  ] });
+  assert.equal(index.facts, 1);
+  const [group] = customerNotesFor({ customer: "IRIS PUMPS" }, index).customer.groups;
+  assert.deepEqual(group.facts, [{ id: null, kind: "note", text: "kept", date: "", source: "5" }]);
+  assert.equal(buildCustomerNotesIndex(null).facts, 0);
+  assert.equal(buildCustomerNotesIndex({ customers: "x" }).facts, 0);
+});
+
+test("where a fact came from, in a few words", () => {
+  assert.equal(factSource({ id: 12, date: "2026-01-02", source: "#40" }, (value) => `on ${value}`), "Fact 12 · on 2026-01-02 · #40");
+  assert.equal(factSource({ id: null, date: "", source: "" }), "");
+});
+
+test("a long fact is kept whole, so a customer with one long requirement still has notes", () => {
+  const long = "Bag each part. ".repeat(200).trim();
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Juno Fittings", facts: [{ id: 3, kind: "requirement", text: long }] }] });
+  const found = customerNotesFor({ customer: "JUNO FITTINGS" }, index).customer;
+  assert.equal(found.count, 1);
+  assert.equal(found.groups[0].facts[0].text, long);
+});
+
+test("a line's company form never takes the notes of the same name with another form", () => {
+  // Only the Corp has notes. The LLC is a different company and gets none.
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Kite Engineering Corp", facts: [fact(1, "requirement")] }] });
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING CORP" }, index).customer.name, "Kite Engineering Corp");
+  assert.equal(customerNotesFor({ customer: "Kite Engineering Corporation" }, index).customer.name, "Kite Engineering Corp");
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING" }, index).customer.name, "Kite Engineering Corp");
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING LLC" }, index).customer, null);
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING, INC." }, index).customer, null);
+  // The same holds for an end user.
+  assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: "KITE ENGINEERING LLC" }, index).endUser, null);
+  // A ledger name with no form answers to any form of the line's name.
+  const plain = buildCustomerNotesIndex({ customers: [{ name: "Moss Tooling", facts: [fact(2, "note")] }] });
+  assert.equal(customerNotesFor({ customer: "MOSS TOOLING LLC" }, plain).customer.name, "Moss Tooling");
+});
+
+test("only a listed match joins two company forms of one name", () => {
+  const index = buildCustomerNotesIndex({ customers: [
+    { name: "Kite Engineering Corp", facts: [fact(1, "requirement")], matches: [{ name: "KITE ENGINEERING LLC", confirmed: true }, { name: "KITE ENGINEERING CORP", confirmed: true }] },
+  ] });
+  const joined = customerNotesFor({ customer: "KITE ENGINEERING LLC" }, index).customer;
+  assert.deepEqual([joined.name, joined.matchedFrom, joined.confirmed], ["Kite Engineering Corp", "KITE ENGINEERING LLC", true]);
+  // Its own name is not a match: it joins by name.
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING CORP" }, index).customer.matchedFrom, "");
+  assert.equal(customerNotesFor({ customer: "KITE ENGINEERING INC" }, index).customer, null);
+});
+
+test("a note saved with Windows line endings or a byte-order mark reads the same", () => {
+  const body = ["### Requirements", "", "- Certs show the lot number. *(fact 12, 2026-01-02 · [[T-40|#40]])*"].join("\n");
+  const unix = parseCustomerNote(note("Acme Valve", body), "Acme Valve (customer).md");
+  const windows = parseCustomerNote("\uFEFF" + note("Acme Valve", body).replace(/\n/g, "\r\n"), "Acme Valve (customer).md");
+  assert.equal(unix.facts.length, 1);
+  assert.deepEqual(windows, unix);
+  assert.equal(notesBuiltOn("---\r\nbuilt: 2026-01-05\r\ntickets: 3\r\n---\r\n\r\n# Ledger\r\n"), "2026-01-05");
+});
+
+test("a letter outside A to Z is part of the name, never dropped", () => {
+  assert.equal(customerKey("Éon Fixtures LLC"), "EONFIXTURES");
+  assert.notEqual(customerKey("Éon Fixtures LLC"), customerKey("On Fixtures LLC"));
+  assert.notEqual(customerKey("Ωmega Seals"), customerKey("mega Seals"));
+  assert.equal(customerKey("ＡＣＭＥ Valve"), "ACMEVALVE");
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Éon Fixtures LLC", facts: [fact(1, "requirement")] }] });
+  assert.equal(customerNotesFor({ customer: "EON FIXTURES LLC" }, index).customer.name, "Éon Fixtures LLC");
+  assert.equal(customerNotesFor({ customer: "ON FIXTURES LLC" }, index).customer, null);
+  assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: "ON FIXTURES LLC" }, index).endUser, null);
+  // Two such names each keep their own facts.
+  const both = buildCustomerNotesIndex({ customers: [{ name: "Éon Fixtures", facts: [fact(1, "note")] }, { name: "On Fixtures", facts: [fact(2, "note")] }] });
+  assert.equal(customerNotesFor({ customer: "ON FIXTURES" }, both).customer.count, 1);
+  assert.equal(customerNotesFor({ customer: "EON FIXTURES" }, both).customer.count, 1);
+});

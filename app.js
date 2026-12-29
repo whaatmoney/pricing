@@ -1,5 +1,7 @@
 import { buildDataset, calculateStats, csvCell, exportAgeDays, findHeaderRow, parseRouterSteps, parseSnapshotText, percentile, priceRuns, rowsFromSnapshot, singlePartLabel } from "./core.js?v=20261111b";
 import { buildSurfaceAreaIndex, formatSurfaceArea, isoDate, surfaceAreaFor, surfaceAreaSummary } from "./surface-area.js?v=20261218a";
+import { buildCustomerNotesIndex, customerNotesFor, factSource } from "./customer-notes.js?v=20261228d";
+import { buildPartIndex, foldText, listPreviews, partHistory, partKey, partNumberLines, pinnedColumnCount, routerStepCount, singleCustomer, typedWorkOrder, workOrderCount, workOrderKey } from "./record-view.js?v=20261228d";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 // The signed-in site carries the latest export beside the app; the public page has no such file.
@@ -21,12 +23,16 @@ const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const whole = new Intl.NumberFormat("en-US");
 
-const COLUMN_DEFAULTS = { date: 112, wo: 96, customer: 168, part: 84, description: 300, surfaceArea: 112, price: 108, process: 220, router: 300, special: 240, endUser: 130 };
+const COLUMN_DEFAULTS = { date: 104, wo: 68, customer: 132, part: 84, description: 204, surfaceArea: 112, price: 100, process: 220, router: 300, special: 240, endUser: 130 };
 const COLUMN_LIMITS = { min: 64, max: 900 };
 const MIN_VISIBLE_COLUMNS = 2;
-const COLUMNS_KEY = "qpc-pm-columns";
+// The list opens on the columns that say which line it is. The rest are on the record beside it,
+// and one click away under Columns. The key is new so an older saved choice does not hide that.
+const DEFAULT_HIDDEN = ["part", "surfaceArea", "process", "router", "special", "endUser"];
+const COLUMNS_KEY = "qpc-pm-columns-2";
 const DENSITY_KEY = "qpc-pm-density";
-const WIDE_LAYOUT = "(min-width: 1600px)";
+// Past this many days old, the record says the lab's surface-area log may be behind.
+const STALE_SURFACE_AREA_DAYS = 30;
 
 const state = {
   records: [],
@@ -36,14 +42,28 @@ const state = {
   sheetName: "",
   sort: { field: "date", direction: -1 },
   selectedRow: null,
+  // The line the record is showing, so a new line opens at the top and a redraw keeps its place.
+  shownRow: null,
+  // How many lines the list draws. It starts at PAGE_SIZE with every search and grows by the
+  // "Show more" row, or to reach a line that was asked for by name.
+  limit: PAGE_SIZE,
+  // The description column's width while it is fitting itself to the list, else null.
+  fittedDescription: null,
+  // Every line that names a part number, by part number: the record's "been before" list.
+  partIndex: null,
   vivaExact: true,
   vivaDept: null,
   chart: null,
   current: null,
   // The lab's surface-area log, when the hosted copy carries one: { index, asOf }.
   surfaceArea: null,
+  // The ticket ledger's customer notes, when the hosted copy carries them: { index, asOf }.
+  customerNotes: null,
   layout: { paneWidth: null, workspaceHeight: null, chartHeight: null },
-  columns: { widths: { ...COLUMN_DEFAULTS }, hidden: [] },
+  linkedPart: null,
+  mentionsFor: null,
+  typedWo: null,
+  columns: { widths: { ...COLUMN_DEFAULTS }, hidden: [...DEFAULT_HIDDEN] },
   density: "comfortable",
 };
 
@@ -58,7 +78,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initializeTheme();
   initColumns();
   initDensity();
-  initWideLayout();
+  initAppMenu();
   buildTableHead();
   bindEvents();
   initSelectionLookup();
@@ -82,7 +102,19 @@ function bindEvents() {
     loadFile(event.dataTransfer?.files?.[0]);
   });
 
+  // A link in a record can set the part number filter. Typing a new search lets go of it, so the
+  // search is not narrowed by a filter the person never set.
+  $("q").addEventListener("input", () => {
+    if (state.linkedPart && $("pn").value === state.linkedPart) $("pn").value = "";
+    state.linkedPart = null;
+    state.mentionsFor = null;
+    // The search box stays in view while the page is scrolled down to price history. A new
+    // search goes back up, where its answer is.
+    if (window.scrollY > 0) window.scrollTo({ top: 0 });
+  });
+  $("pn").addEventListener("input", () => { state.linkedPart = null; });
   ["q", "pn", "process", "dateFrom", "dateTo"].forEach((id) => $(id).addEventListener("input", debounce(applyFilters, 80)));
+  $("recordPane").addEventListener("scroll", () => $("recordPane").classList.toggle("is-scrolled", $("recordPane").scrollTop > 4), { passive: true });
   $("customer").addEventListener("change", applyFilters);
   $("customerBtn").addEventListener("click", () => toggleCustomerPop());
   $("customerSearch").addEventListener("input", debounce(() => renderCustomerList($("customerSearch").value), 60));
@@ -110,19 +142,53 @@ function bindEvents() {
   $("clearBtn").addEventListener("click", clearFilters);
   $("copyBtn").addEventListener("click", copySummary);
   $("exportBtn").addEventListener("click", exportCsv);
-  $("qualityToggle").addEventListener("click", toggleQuality);
+  $("qualityToggle").addEventListener("click", () => { toggleQuality(); toggleAppMenu(false); });
+  $("qualityClose").addEventListener("click", () => toggleQuality(false));
   $("columnsReset").addEventListener("click", resetColumns);
   $("advancedFiltersToggle").addEventListener("click", toggleAdvancedFilters);
-  $("pricingJumpBtn").addEventListener("click", () => {
-    $("pricingAnalysis").open = true;
-    $("pricingAnalysis").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
   $("pricingAnalysis").addEventListener("toggle", () => {
     if ($("pricingAnalysis").open) requestAnimationFrame(renderChart);
   });
   $("reviewEvidenceBtn").addEventListener("click", () => $("results").scrollIntoView({ behavior: "smooth", block: "start" }));
   document.querySelectorAll("[data-copy-stat]").forEach((button) => button.addEventListener("click", copyStat));
   window.addEventListener("resize", debounce(renderChart, 100));
+  // A saved record width is fitted again whenever the workspace changes size, and once it first
+  // appears: before a file is loaded it has no width to fit to.
+  const refitPane = debounce(() => { if (state.layout.paneWidth != null) applyLayout("paneWidth", state.layout.paneWidth, false); }, 60);
+  if (typeof ResizeObserver === "function") new ResizeObserver(refitPane).observe($("referenceWorkspace"));
+  else window.addEventListener("resize", refitPane);
+  // The list changes width when the window does, when the record is dragged wider, and when a
+  // page scrollbar comes or goes. The columns are fitted again each time.
+  if (typeof ResizeObserver === "function") new ResizeObserver(debounce(applyStickyOffsets, 60)).observe($("tableWrap"));
+  else window.addEventListener("resize", debounce(applyStickyOffsets, 100));
+  // The list and record take the screen that is left under the filters, so the page still fits
+  // one screen when the filter chips wrap to a second row.
+  if (typeof ResizeObserver === "function") {
+    const above = new ResizeObserver(fitWorkspace);
+    document.querySelectorAll(".scope-bar, .import-check").forEach((node) => above.observe(node));
+  }
+  // "/" puts the cursor in the search box from anywhere on the page.
+  $("q").addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown") return;
+    const open = $("tableBody").querySelector(".reference-row.selected");
+    const row = open || $("tableBody").querySelector(".reference-row");
+    if (!row) return;
+    event.preventDefault();
+    if (!open) row.click();
+    row.focus({ preventScroll: true });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.body.classList.contains("no-data") || /^(input|textarea|select)$/i.test(event.target?.tagName || "")) return;
+    event.preventDefault();
+    $("q").focus();
+    $("q").select();
+  });
+}
+
+function fitWorkspace() {
+  const top = $("referenceWorkspace").getBoundingClientRect().top + window.scrollY;
+  if (top > 0) document.documentElement.style.setProperty("--above-workspace", `${Math.round(top)}px`);
 }
 
 function initializeTheme() {
@@ -212,6 +278,8 @@ async function loadFile(file) {
 }
 
 function showDataset(dataset, source) {
+  // The customer notes ride with the hosted export only; a file the person picks has none.
+  state.customerNotes = null;
   if (state.surfaceArea) {
     state.surfaceArea = null;
     // The column goes with the log; a sort on it goes back to newest first.
@@ -220,6 +288,8 @@ function showDataset(dataset, source) {
     buildTableHead();
   }
   state.records = dataset.records;
+  // Fee and charge lines are not visits of the part, so they stay out of its history.
+  state.partIndex = buildPartIndex(dataset.records.filter((record) => !record.isCharge));
   state.quality = dataset.quality;
   state.file = { name: source.name };
   state.sheetName = source.sheetName;
@@ -227,6 +297,8 @@ function showDataset(dataset, source) {
   renderQuality();
   document.body.classList.remove("no-data");
   applyFilters();
+  // The search box is where the page starts. Not on a touch screen, where it would raise the keyboard.
+  if (!window.matchMedia("(pointer: coarse)").matches) $("q").focus({ preventScroll: true });
 }
 
 // On the signed-in site the latest export loads by itself. Anywhere else the info file is
@@ -249,18 +321,20 @@ async function loadHosted() {
     const dataset = buildDataset(rowsFromSnapshot(parseSnapshotText(text)), 0, "Hosted export");
     dataset.quality.workbookSheets = 1;
     dataset.quality.selectedSheet = "Hosted export";
-    // A file the person picked while this was downloading wins.
-    if (state.records.length) return;
+    // A file the person picked while this was downloading wins, even one with no usable lines.
+    if (state.file) return;
     showDataset(dataset, { name: info.fileName || info.file, sheetName: "Hosted export" });
     const age = exportAgeDays(info.exportDate);
     const stale = age != null && age > STALE_EXPORT_DAYS;
     setSourceSummary([
       `Export of ${formatDate(info.exportDate)}`,
-      stale ? `${age} days old, a newer export is missing` : "loaded automatically",
-      `${whole.format(state.records.length)} accepted lines`,
-    ].join(" · "), stale ? "warning" : "success");
-    showToast(`Loaded the ${formatDate(info.exportDate)} export: ${whole.format(state.records.length)} line items.`, stale ? "" : "success");
+      stale ? `${age} days old, a newer export is missing` : "",
+      `${whole.format(state.records.length)} lines`,
+    ].filter(Boolean).join(" · "), stale ? "warning" : "success");
+    // The top bar already says which export is loaded. Only an old one is worth a notice.
+    if (stale) showToast(`The newest export on hand is from ${formatDate(info.exportDate)}, ${age} days ago.`);
     loadSurfaceArea(info.surfaceArea);
+    loadCustomerNotes(info.customerNotes);
   } catch (error) {
     console.error(error);
     showToast(error?.message || "The hosted export could not be read. Choose the file instead.", "error");
@@ -302,6 +376,32 @@ async function loadSurfaceArea(info) {
 }
 
 // The hosted copy is gzip-compressed; a server may also have unpacked it already.
+// The ticket ledger's customer notes ride beside the export when the hosted copy has them. They
+// are an extra, like surface area: missing or unreadable, the page works as before without them.
+async function loadCustomerNotes(info) {
+  // No notes file named: this copy has none, and the record shows no customer section.
+  if (info == null || info.file == null || info.file === "") return;
+  const records = state.records;
+  try {
+    // A file that is named but is not one this page will fetch is a failed load, and is said so.
+    if (typeof info.file !== "string" || !/^[\w.-]+$/.test(info.file)) throw new Error("the notes file has a name this page does not load");
+    const response = await fetch(`./data/${info.file}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const file = JSON.parse(await readMaybeGzip(await response.arrayBuffer()));
+    if (file.kind !== "customer-notes" || file.version !== 1 || !Array.isArray(file.customers)) throw new Error("not a customer-notes file this page knows");
+    // A file the person picked while this was downloading has no customer notes.
+    if (state.records !== records) return;
+    state.customerNotes = { index: buildCustomerNotesIndex(file), asOf: isoDate(file.asOf) || isoDate(info.asOf) };
+  } catch (error) {
+    console.warn("Customer notes were not loaded:", error);
+    // The hosted copy named a notes file and it did not arrive. The record says so, so that a
+    // missing section is never read as a customer with nothing on file.
+    if (state.records === records) state.customerNotes = { failed: true };
+  }
+  // The line that is already open gets its notes now.
+  if (state.records === records) renderTable();
+}
+
 async function readMaybeGzip(buffer) {
   const bytes = new Uint8Array(buffer);
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
@@ -423,8 +523,15 @@ function customerKeydown(event) {
   options[index].scrollIntoView({ block: "nearest" });
 }
 
-function applyFilters() {
-  if (!state.records.length) return;
+// Any change to the search or filters opens the first matching line, so the record never shows
+// a line that has scrolled out of the list. keepSelection is for a jump made from the record.
+function applyFilters(options) {
+  // Nothing is loaded yet. A file that loaded with no usable lines still goes through, so the
+  // list, the record and the prices of the file before it are cleared.
+  if (!state.records.length && !state.file) return;
+  // A new search or filter starts the record at its top, even when the same line stays first.
+  if (options?.keepSelection !== true) { state.selectedRow = null; state.shownRow = null; }
+  state.limit = PAGE_SIZE;
   syncCustomerTrigger();
   $("showZeroChip").classList.toggle("active", $("showZero").checked);
   $("showZeroChip").setAttribute("aria-checked", String($("showZero").checked));
@@ -432,9 +539,13 @@ function applyFilters() {
   $("hideFeesChip").setAttribute("aria-checked", String($("hideFees").checked));
   ["dateFrom", "dateTo"].forEach((id) => $(`${id}Chip`).classList.toggle("active", Boolean($(id).value)));
   ["q", "pn", "process"].forEach((id) => $(`${id}Chip`).classList.toggle("active", Boolean($(id).value.trim())));
-  const tokens = $("q").value.trim().toLowerCase().match(/"[^"]+"|\S+/g)?.map((token) => token.replace(/^"|"$/g, "")) || [];
+  // "WO 90012" is searched as 90012: the export holds the number alone.
+  const tokens = $("q").value.trim().toLowerCase().replace(/^wo\s*#?\s*(?=\d)/, "").match(/"[^"]+"|\S+/g)?.map((token) => token.replace(/^"|"$/g, "")) || [];
   const customer = $("customer").value;
   const pn = $("pn").value.trim().toLowerCase();
+  // A part number set by a link in the record means that part and no other: AB-100, not AB-1000.
+  // It is matched as the record's own history is. Typed into the field, it is "contains".
+  const exactPart = state.linkedPart && $("pn").value === state.linkedPart ? partKey(state.linkedPart) : "";
   const process = $("process").value.trim().toLowerCase();
   const from = $("dateFrom").value;
   const to = $("dateTo").value;
@@ -442,24 +553,118 @@ function applyFilters() {
   const hideFees = $("hideFees").checked;
 
   // Fee lines are checked last so the hidden count covers only lines the other filters would show.
-  state.hiddenFees = 0;
+  const hiddenFeeLines = [];
   state.filtered = state.records.filter((record) => {
     if (!showZero && !(record.price > 0)) return false;
     if (customer && record.customer !== customer) return false;
-    if (pn && !record.pnSearch.includes(pn)) return false;
+    if (exactPart ? !(record.partNumbers || []).some((partNumber) => partKey(partNumber) === exactPart) : pn && !record.pnSearch.includes(pn)) return false;
     if (process && !record.process.toLowerCase().includes(process)) return false;
     if (from && (!record.date || record.date < from)) return false;
     if (to && (!record.date || record.date > to)) return false;
     if (!tokens.every((token) => record.search.includes(token))) return false;
-    if (hideFees && record.isCharge) { state.hiddenFees += 1; return false; }
+    if (hideFees && record.isCharge) { hiddenFeeLines.push(record); return false; }
     return true;
   });
+  state.hiddenFees = hiddenFeeLines.length;
   sortFiltered();
+  narrowToTypedWorkOrder(hiddenFeeLines);
   const stats = renderAnalysis();
   renderFilterFeedback(stats);
   renderTable();
+  if (options?.keepSelection === true) revealSelectedRow();
+  else $("tableWrap").scrollTop = 0;
   updateActionStates();
   flashLiveUpdate();
+}
+
+// A typed work order number opens that work order. Lines of other work orders that only mention
+// the same digits are held back and counted, and one click brings them in under the work order.
+function narrowToTypedWorkOrder(hiddenFeeLines) {
+  state.typedWo = null;
+  const search = $("q").value.trim();
+  const found = typedWorkOrder(state.filtered, search);
+  if (!found) {
+    // The work order exists, but the other filters leave none of its lines (a date range, or
+    // every line a hidden fee). The lines that remain only mention its digits: they are held
+    // back like any other mention, and the note says why the work order itself is not here.
+    const elsewhere = typedWorkOrder(state.records, search);
+    if (elsewhere) {
+      const showAll = state.mentionsFor === elsewhere.key;
+      state.typedWo = { key: elsewhere.key, labels: elsewhere.labels, excluded: true, others: state.filtered.length, partLines: partNumberLines(state.filtered, elsewhere.key), showAll };
+      if (!showAll) {
+        state.hiddenFees = typedWorkOrder(hiddenFeeLines, search)?.own.length || 0;
+        state.filtered = [];
+      }
+      return;
+    }
+    // Five digits is a work order number here. When none matches, the list says so, because the
+    // lines it shows only carry those digits somewhere else.
+    const key = workOrderKey(search);
+    if (/^\d{5}$/.test(key) && state.filtered.length) {
+      state.typedWo = { key, missing: true, partLines: partNumberLines(state.filtered, key), others: state.filtered.length };
+    }
+    return;
+  }
+  if (!found.others.length) return;
+  const showAll = state.mentionsFor === found.key;
+  state.typedWo = { key: found.key, labels: found.labels, others: found.others.length, partLines: found.partLines, showAll };
+  state.filtered = showAll ? [...found.own, ...found.others] : found.own;
+  // The lines just asked for are drawn, however long the work order is.
+  if (showAll) state.limit = Math.max(state.limit, found.own.length + PAGE_SIZE);
+  // The hidden-fee count follows the list: only that work order's fee lines.
+  if (!showAll) state.hiddenFees = typedWorkOrder(hiddenFeeLines, search)?.own.length || 0;
+}
+
+// After a sort, a typed work order's own lines still come first and the mentions after them,
+// each part in the new order. The note above the list says so, and it stays true.
+function keepTypedWorkOrderFirst() {
+  if (!state.typedWo?.showAll || state.typedWo.excluded) return;
+  const found = typedWorkOrder(state.filtered, $("q").value.trim());
+  if (found) state.filtered = [...found.own, ...found.others];
+}
+
+// Says in words what the other lines are: the part's own lines when the typed number is also a
+// part number, and lines that only mention the digits otherwise.
+function otherLinesWording(typed, lead = "") {
+  const count = (n) => `${whole.format(n)} line${n === 1 ? "" : "s"}`;
+  const rest = typed.others - typed.partLines;
+  if (!typed.partLines) return `${lead}${count(rest)} only mention${rest === 1 ? "s" : ""} “${typed.key}”`;
+  const part = `${lead}${count(typed.partLines)} ${typed.partLines === 1 ? "is" : "are"} part number ${typed.key}`;
+  return rest ? `${part}, and ${whole.format(rest)} more only mention${rest === 1 ? "s" : ""} it` : part;
+}
+
+function renderSearchNote() {
+  const note = $("searchNote");
+  const typed = state.typedWo;
+  if (!typed) { note.hidden = true; note.replaceChildren(); return; }
+  const text = document.createElement("span");
+  if (typed.missing) {
+    const wording = otherLinesWording(typed);
+    text.textContent = `No work order ${typed.key} is in this export. Here, ${wording}.`;
+    note.replaceChildren(text);
+    note.hidden = false;
+    return;
+  }
+  const one = typed.others === 1;
+  const orders = `work order${typed.labels.length === 1 ? "" : "s"} ${typed.labels.slice(0, 3).join(" and ")}`;
+  if (typed.excluded) {
+    const gone = `${orders[0].toUpperCase()}${orders.slice(1)} ${typed.labels.length === 1 ? "has" : "have"} no lines under the filters set here.`;
+    text.textContent = !typed.others ? gone : typed.showAll ? `${gone} Listed: ${otherLinesWording(typed)}.` : `${gone} On other work orders, ${otherLinesWording(typed)}.`;
+    if (!typed.others) { note.replaceChildren(text); note.hidden = false; return; }
+  } else text.textContent = typed.showAll
+    ? `${orders[0].toUpperCase()}${orders.slice(1)} ${typed.labels.length === 1 ? "is" : "are"} listed first. After ${typed.labels.length === 1 ? "it" : "them"}: ${otherLinesWording(typed)}.`
+    : `Showing ${orders}. On other work orders, ${otherLinesWording(typed)}.`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "text-button";
+  button.textContent = `${typed.showAll ? "Hide" : "Show"} ${one ? "it" : "them"}`;
+  button.addEventListener("click", () => {
+    state.mentionsFor = typed.showAll ? null : typed.key;
+    applyFilters();
+    $("searchNote").querySelector("button")?.focus({ preventScroll: true });
+  });
+  note.replaceChildren(text, button);
+  note.hidden = false;
 }
 
 function updateActionStates() {
@@ -534,7 +739,7 @@ function renderAnalysis() {
   // One part leads with its current price and how long it has held; a mixed scope leads with the median.
   $("contextLeadLabel").textContent = current ? "Current price" : "Median";
   $("contextLead").textContent = formatMoney(current ? current.price : stats.median);
-  $("pRangeLabel").textContent = current ? "All-time median" : "P25–P75";
+  $("pRangeLabel").textContent = current ? "All-time median" : "Middle 50%";
   $("pRange").textContent = current ? formatMoney(stats.median) : range;
   $("pLatest").textContent = current ? formatDate(current.from) : formatMoney(stats.latest);
   $("pLatestWrap").classList.toggle("stat-muted", !current && !scoped);
@@ -546,9 +751,12 @@ function renderAnalysis() {
       : "Most recent single priced line across the whole file — search, or pick a customer, P/N, or process to make this comparable.";
   $("pRecency").textContent = formatDate(stats.latestDate);
   $("pPriced").textContent = whole.format(stats.priced);
+  // With nothing searched the median covers every customer and part, which says nothing about one.
   $("pricingSummary").textContent = !stats.priced
-    ? "No priced lines in this scope"
-    : current
+    ? "No priced lines here"
+    : !scoped
+      ? "Search a part or customer to see its prices"
+      : current
       ? `Current ${formatMoney(current.price)} · ${current.count === 1 ? "latest line only" : `last ${whole.format(current.count)} priced lines`}`
       : `Median ${formatMoney(stats.median)} · ${whole.format(stats.priced)} priced lines`;
   renderRecommendation(stats, current);
@@ -593,8 +801,9 @@ function renderRecommendation(stats, current) {
 }
 
 function renderFilterFeedback(stats) {
-  const filters = [...activeFilters(), ...feeFilter()];
-  $("filterMatchCount").textContent = `${whole.format(stats.matches)} line${stats.matches === 1 ? "" : "s"} match`;
+  // The search box shows its own text and has its own clear button, so it gets no chip.
+  const filters = [...activeFilters().filter((filter) => filter.key !== "q"), ...feeFilter()];
+  $("filterMatchCount").textContent = `${whole.format(stats.matches)} line${stats.matches === 1 ? "" : "s"}`;
   $("filterChips").replaceChildren(...filters.map((filter) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -634,7 +843,8 @@ function activeFilters() {
   const filters = [];
   if ($("q").value.trim()) filters.push({ key: "q", label: "Search", value: $("q").value.trim() });
   if ($("customer").value) filters.push({ key: "customer", label: "Customer", value: $("customer").value });
-  if ($("pn").value.trim()) filters.push({ key: "pn", label: "P/N", value: $("pn").value.trim() });
+  // Set by a link in the record, the part number means that part alone, and the chip says so.
+  if ($("pn").value.trim()) filters.push({ key: "pn", label: "P/N", value: state.linkedPart && $("pn").value === state.linkedPart ? `${state.linkedPart} only` : $("pn").value.trim() });
   if ($("process").value.trim()) filters.push({ key: "process", label: "Spec", value: $("process").value.trim() });
   if ($("dateFrom").value) filters.push({ key: "dateFrom", label: "From", value: $("dateFrom").value });
   if ($("dateTo").value) filters.push({ key: "dateTo", label: "To", value: $("dateTo").value });
@@ -644,7 +854,7 @@ function activeFilters() {
 
 // On by default, so it shows as a chip but does not count toward Clear or the match wording.
 function feeFilter() {
-  if (!$("hideFees").checked) return [];
+  if (!$("hideFees").checked || !state.hiddenFees) return [];
   return [{ key: "hideFees", label: "Fee lines", value: `${whole.format(state.hiddenFees || 0)} hidden` }];
 }
 
@@ -655,6 +865,7 @@ function removeFilterChip(event) {
   if (key === "showZero") $("showZero").checked = true;
   else if (key === "hideFees") $("hideFees").checked = false;
   else if ($(key)) $(key).value = "";
+  if (key === "pn") state.linkedPart = null;
   applyFilters();
 }
 
@@ -893,9 +1104,13 @@ function bindChartHover() {
   });
 }
 
-const LAYOUT_KEY = "qpc-pm-layout";
+// A new key: widths saved for the old narrow side pane would squeeze the record.
+const LAYOUT_KEY = "qpc-pm-layout-2";
+// The list's minimum width and the handle between list and record, as styles.css lays them out.
+const LIST_MIN_WIDTH = 360;
+const PANE_HANDLE_WIDTH = 10;
 const LAYOUT_LIMITS = {
-  paneWidth: { min: 300, max: 640, step: 16, target: () => $("referenceWorkspace"), prop: "--pane-w", defaultValue: 380 },
+  paneWidth: { min: 420, max: 1400, step: 24, target: () => $("referenceWorkspace"), prop: "--pane-w", defaultValue: null },
   workspaceHeight: { min: 320, max: 1400, step: 24, target: () => $("referenceWorkspace"), prop: "--workspace-h", defaultValue: null },
   chartHeight: { min: 180, max: 560, step: 20, target: () => $("chartStage"), prop: "--chart-h", defaultValue: 240 },
 };
@@ -918,10 +1133,15 @@ function applyLayout(key, value, persist) {
     state.layout[key] = null;
   } else {
     const clamped = Math.round(Math.min(spec.max, Math.max(spec.min, value)));
-    target.style.setProperty(spec.prop, `${clamped}px`);
+    // The record never takes the list's minimum width: a size saved on a wide screen is drawn
+    // narrower on a laptop, and comes back when there is room again.
+    const room = key === "paneWidth" ? Math.floor(target.getBoundingClientRect().width) - LIST_MIN_WIDTH - PANE_HANDLE_WIDTH : 0;
+    const drawn = room > 0 ? Math.max(Math.min(clamped, room), Math.min(spec.min, room)) : clamped;
+    target.style.setProperty(spec.prop, `${drawn}px`);
     state.layout[key] = clamped;
   }
   if (key === "chartHeight" && state.records.length) requestAnimationFrame(renderChart);
+  if (key === "paneWidth") applyStickyOffsets();
   if (persist) {
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout)); } catch { /* Layout memory is optional. */ }
   }
@@ -929,9 +1149,12 @@ function applyLayout(key, value, persist) {
 
 function currentLayoutValue(key) {
   const spec = LAYOUT_LIMITS[key];
+  // The record's width as drawn: on a narrow screen that is less than the size that was saved.
+  if (key === "paneWidth") return $("recordPane").getBoundingClientRect().width || state.layout[key] || 640;
   if (state.layout[key] != null) return state.layout[key];
-  if (key === "paneWidth") return $("recordPane").getBoundingClientRect().width || spec.defaultValue;
-  if (key === "workspaceHeight") return $("tableWrap").getBoundingClientRect().height || 480;
+  // The height that is set is the workspace's (the list with its heading, beside the record), so
+  // that is the one measured.
+  if (key === "workspaceHeight") return $("referenceWorkspace").getBoundingClientRect().height || 480;
   if (key === "chartHeight") return $("priceChart").getBoundingClientRect().height || spec.defaultValue;
   return spec.defaultValue;
 }
@@ -1018,7 +1241,7 @@ function buildTableHead() {
     const button = document.createElement("button"); button.type = "button"; button.textContent = label; button.dataset.field = field;
     button.addEventListener("click", () => {
       state.sort.direction = state.sort.field === field ? -state.sort.direction : (field === "date" || field === "price" ? -1 : 1);
-      state.sort.field = field; sortFiltered(); renderTable(); updateSortHeaders();
+      state.sort.field = field; sortFiltered(); keepTypedWorkOrderFirst(); renderTable(); revealSelectedRow(); updateSortHeaders();
     });
     const grip = document.createElement("div");
     grip.className = "col-resizer";
@@ -1038,9 +1261,34 @@ function buildTableHead() {
 function applyStickyOffsets() {
   const table = document.querySelector(".history-table");
   const visible = visibleColumns();
-  const width = (index) => (visible[index] ? state.columns.widths[visible[index][0]] : 0);
+  fitDescription(visible);
+  const width = (index) => (visible[index] ? columnWidth(visible[index][0]) : 0);
   table.style.setProperty("--sticky-1-w", `${width(0)}px`);
   table.style.setProperty("--sticky-2-w", `${width(0) + width(1)}px`);
+  // The first three columns stay put while the rest scroll sideways. In a narrow list they would
+  // cover the others, so only as many stay put as leave the widest other column in full view.
+  table.dataset.pinned = String(pinnedColumnCount(visible.map(([field]) => columnWidth(field)), $("tableWrap").clientWidth));
+  // A stated width is what makes the browser hold each column to its own width.
+  table.style.width = `${visible.reduce((total, [field]) => total + columnWidth(field), 0)}px`;
+}
+
+function columnWidth(field) {
+  return field === "description" && state.fittedDescription ? state.fittedDescription : state.columns.widths[field];
+}
+
+// The description column takes the width the list has left over, so the price beside it is never
+// cut off. It stops fitting once the person drags that column to a width of their own.
+function fitDescription(visible = visibleColumns()) {
+  const col = document.querySelector('.history-table col[data-field="description"]');
+  state.fittedDescription = null;
+  if (!col) return;
+  const own = state.columns.widths.description;
+  const room = $("tableWrap").clientWidth;
+  if (own === COLUMN_DEFAULTS.description && room) {
+    const others = visible.reduce((total, [field]) => total + (field === "description" ? 0 : state.columns.widths[field]), 0);
+    state.fittedDescription = Math.max(130, Math.round(room - others));
+  }
+  col.style.width = `${state.fittedDescription || own}px`;
 }
 
 function setColumnWidth(field, value, persist) {
@@ -1052,11 +1300,19 @@ function setColumnWidth(field, value, persist) {
   if (persist) saveColumns();
 }
 
+// A width the person sets by hand starts from the width on screen, which for the description is
+// the fitted one. The description's default width is what means "fit the list", so a hand-set
+// width that lands exactly on it is moved one pixel off and stays the person's own.
+function resizeColumn(field, value, persist) {
+  const asked = Math.round(Math.min(COLUMN_LIMITS.max, Math.max(COLUMN_LIMITS.min, value)));
+  setColumnWidth(field, field === "description" && asked === COLUMN_DEFAULTS.description ? asked + 1 : asked, persist);
+}
+
 function bindColumnResizer(grip, field) {
   let origin = null;
   grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    origin = { x: event.clientX, width: state.columns.widths[field] };
+    origin = { x: event.clientX, width: columnWidth(field) };
     try { grip.setPointerCapture(event.pointerId); } catch { /* Synthetic or stale pointer. */ }
     grip.classList.add("is-dragging");
     document.body.classList.add("is-resizing-x");
@@ -1065,7 +1321,7 @@ function bindColumnResizer(grip, field) {
   });
   grip.addEventListener("pointermove", (event) => {
     if (!origin) return;
-    setColumnWidth(field, origin.width + (event.clientX - origin.x), false);
+    resizeColumn(field, origin.width + (event.clientX - origin.x), false);
   });
   const finish = () => {
     if (!origin) return;
@@ -1079,8 +1335,8 @@ function bindColumnResizer(grip, field) {
   grip.addEventListener("lostpointercapture", finish);
   grip.addEventListener("dblclick", (event) => { event.stopPropagation(); setColumnWidth(field, COLUMN_DEFAULTS[field], true); });
   grip.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight") setColumnWidth(field, state.columns.widths[field] + 16, true);
-    else if (event.key === "ArrowLeft") setColumnWidth(field, state.columns.widths[field] - 16, true);
+    if (event.key === "ArrowRight") resizeColumn(field, columnWidth(field) + 16, true);
+    else if (event.key === "ArrowLeft") resizeColumn(field, columnWidth(field) - 16, true);
     else if (event.key === "Home" || event.key === "Enter") setColumnWidth(field, COLUMN_DEFAULTS[field], true);
     else return;
     event.preventDefault();
@@ -1093,11 +1349,12 @@ function initColumns() {
     if (saved.widths) columns.forEach(([field]) => { if (Number.isFinite(saved.widths[field])) state.columns.widths[field] = saved.widths[field]; });
     if (Array.isArray(saved.hidden)) state.columns.hidden = saved.hidden.filter((field) => columns.some(([key]) => key === field));
   } catch { /* Column memory is optional. */ }
-  if (stayingColumnCount() < MIN_VISIBLE_COLUMNS) state.columns.hidden = [];
+  if (stayingColumnCount() < MIN_VISIBLE_COLUMNS) state.columns.hidden = [...DEFAULT_HIDDEN];
   renderColumnMenu();
   $("columnsBtn").addEventListener("click", () => toggleColumnMenu());
   document.addEventListener("click", (event) => {
-    if (!$("columnsPop").hidden && !$("columnsMenu").contains(event.target)) toggleColumnMenu(false);
+    // A tick redraws the menu's buttons, so the clicked one is gone by now: the path remembers it.
+    if (!$("columnsPop").hidden && !event.composedPath().includes($("columnsMenu"))) toggleColumnMenu(false);
   });
   $("columnsMenu").addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !$("columnsPop").hidden) { toggleColumnMenu(false); $("columnsBtn").focus(); }
@@ -1141,11 +1398,12 @@ function renderColumnMenu() {
   }));
   const hiddenCount = active.length - visibleCount;
   $("columnsBtn").querySelector("span").textContent = hiddenCount ? `Columns · ${visibleCount} of ${active.length}` : "Columns";
-  $("columnsReset").disabled = !hiddenCount && columns.every(([field]) => state.columns.widths[field] === COLUMN_DEFAULTS[field]);
+  const defaultColumns = state.columns.hidden.length === DEFAULT_HIDDEN.length && DEFAULT_HIDDEN.every((field) => state.columns.hidden.includes(field));
+  $("columnsReset").disabled = defaultColumns && columns.every(([field]) => state.columns.widths[field] === COLUMN_DEFAULTS[field]);
 }
 
 function resetColumns() {
-  state.columns = { widths: { ...COLUMN_DEFAULTS }, hidden: [] };
+  state.columns = { widths: { ...COLUMN_DEFAULTS }, hidden: [...DEFAULT_HIDDEN] };
   saveColumns();
   renderColumnMenu();
   buildTableHead();
@@ -1175,19 +1433,6 @@ function setDensity(mode, persist) {
   }
 }
 
-// On wide screens the pricing analysis becomes a persistent side panel, so the
-// details element stays open and the collapsed summary is hidden by CSS.
-function initWideLayout() {
-  const query = window.matchMedia(WIDE_LAYOUT);
-  const apply = () => {
-    document.body.classList.toggle("layout-wide", query.matches);
-    if (query.matches) $("pricingAnalysis").open = true;
-    if (state.records.length) requestAnimationFrame(renderChart);
-  };
-  query.addEventListener("change", apply);
-  apply();
-}
-
 function updateSortHeaders() {
   $("tableHead").querySelectorAll("button").forEach((button) => {
     const active = button.dataset.field === state.sort.field;
@@ -1196,16 +1441,28 @@ function updateSortHeaders() {
 }
 
 function renderTable() {
-  const showing = state.filtered.slice(0, PAGE_SIZE);
+  // A line opened by name from the record is always drawn: the list grows to reach it.
+  const asked = state.selectedRow == null ? -1 : state.filtered.findIndex((record) => record.sourceRow === state.selectedRow);
+  if (asked >= state.limit) state.limit = Math.ceil((asked + 1) / PAGE_SIZE) * PAGE_SIZE;
+  const showing = state.filtered.slice(0, state.limit);
   const mostRecentSort = state.sort.field === "date" && state.sort.direction === -1;
-  $("resultCount").textContent = state.filtered.length > PAGE_SIZE
-    ? `Showing ${whole.format(PAGE_SIZE)} ${mostRecentSort ? "most recent " : ""}source lines of ${whole.format(state.filtered.length)} — filter to narrow`
-    : `${whole.format(state.filtered.length)} complete source line${state.filtered.length === 1 ? "" : "s"}`;
+  const workOrders = workOrderCount(state.filtered);
+  $("resultCount").textContent = [
+    workOrders ? `on ${whole.format(workOrders)} work order${workOrders === 1 ? "" : "s"}` : "",
+    state.filtered.length > state.limit ? `showing the ${mostRecentSort ? "newest" : "first"} ${whole.format(state.limit)}` : "",
+  ].filter(Boolean).join(" · ");
+  renderSearchNote();
+  renderCustomerBanner();
+  applyStickyOffsets();
   if (!showing.length) {
     const tr = document.createElement("tr"); const td = document.createElement("td"); td.colSpan = visibleColumns().length; td.className = "empty-cell"; td.textContent = "No line items match these filters."; tr.append(td); $("tableBody").replaceChildren(tr); renderRecordPane(null); return;
   }
-  const selected = showing.find((record) => record.sourceRow === state.selectedRow) || showing[0];
-  state.selectedRow = selected.sourceRow;
+  // A search or filter opens its first line. With nothing asked for, no line is opened: the
+  // newest line in the export is not an answer to anything.
+  const selected = showing.find((record) => record.sourceRow === state.selectedRow) || (activeFilters().length ? showing[0] : null);
+  state.selectedRow = selected ? selected.sourceRow : null;
+  const previews = listPreviews(showing);
+  const tidy = (text) => String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join("\n");
   $("tableBody").replaceChildren(...showing.map((record) => {
     const tr = document.createElement("tr");
     tr.className = "reference-row";
@@ -1215,6 +1472,7 @@ function renderTable() {
     if (record.sourceRow === state.selectedRow) tr.classList.add("selected");
     visibleColumns().forEach(([field], index) => {
       const td = document.createElement("td");
+      td.dataset.field = field;
       if (index < 3) td.classList.add(`sticky-${index + 1}`);
       if (field === "wo" || field === "part") td.classList.add("mono-cell");
       let value = record[field];
@@ -1234,8 +1492,16 @@ function renderTable() {
         td.classList.add("source-text");
         const preview = document.createElement("span");
         preview.className = "cell-preview";
-        preview.textContent = value || "—";
+        preview.textContent = (field === "description" ? previews.get(record.sourceRow) : tidy(value)) || "—";
         td.append(preview);
+      } else if (field === "customer" || field === "endUser") {
+        // A long name takes two lines at most, so every row stays the same height. The record
+        // carries the full name.
+        const name = document.createElement("span");
+        name.className = "cell-preview";
+        name.textContent = value || "—";
+        if (value) td.title = value;
+        td.append(name);
       } else {
         td.textContent = value || "—";
       }
@@ -1245,10 +1511,43 @@ function renderTable() {
     tr.addEventListener("click", select);
     tr.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(); }
+      // Up and down walk the list, and the record follows.
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const next = event.key === "ArrowDown" ? tr.nextElementSibling : tr.previousElementSibling;
+        if (!next?.classList.contains("reference-row")) return;
+        event.preventDefault();
+        next.click();
+        next.focus({ preventScroll: true });
+        revealSelectedRow();
+      }
     });
     return tr;
   }));
-  renderRecordPane(selected);
+  // More lines than are drawn: one row at the end brings the next ones in. Nothing in the list
+  // is out of reach.
+  const left = state.filtered.length - showing.length;
+  if (left > 0) {
+    const tr = document.createElement("tr");
+    tr.className = "more-row";
+    const td = document.createElement("td");
+    td.colSpan = visibleColumns().length;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button";
+    button.textContent = `Show ${whole.format(Math.min(left, PAGE_SIZE))} more`;
+    button.addEventListener("click", () => {
+      const from = showing.length;
+      state.limit += PAGE_SIZE;
+      renderTable();
+      $("tableBody").children[from]?.focus({ preventScroll: true });
+    });
+    const note = document.createElement("span");
+    note.textContent = `${whole.format(left)} more line${left === 1 ? "" : "s"} not shown`;
+    td.append(note, button);
+    tr.append(td);
+    $("tableBody").append(tr);
+  }
+  renderRecordPane(selected, showing.length > 0);
 }
 
 function selectRecord(record, row) {
@@ -1261,46 +1560,312 @@ function selectRecord(record, row) {
   renderRecordPane(record);
 }
 
-function renderRecordPane(record) {
+// Keeps the open line in view when the list is re-sorted or the record jumps to another line.
+// Only the list moves, never the page, and the row clears the column headings that sit over it.
+function revealSelectedRow() {
+  const row = $("tableBody").querySelector(".reference-row.selected");
+  if (!row) return;
+  const wrap = $("tableWrap");
+  const frame = wrap.getBoundingClientRect();
+  const top = frame.top + (wrap.querySelector("thead")?.offsetHeight || 0);
+  const box = row.getBoundingClientRect();
+  if (box.top < top) wrap.scrollTop -= top - box.top;
+  else if (box.bottom > frame.bottom) wrap.scrollTop += box.bottom - frame.bottom;
+}
+
+// When every line in the list is one customer, the list says once what the ledger holds on them.
+function renderCustomerBanner() {
+  const banner = $("customerBanner");
+  // One work order's record already leads with its customer's notes, so the line is kept for a
+  // list that spans work orders.
+  const name = state.customerNotes?.index && workOrderCount(state.filtered) > 1 ? singleCustomer(state.filtered) : "";
+  const found = name ? customerNotesFor({ customer: name, endUser: "" }, state.customerNotes.index).customer : null;
+  if (!found) { banner.hidden = true; banner.replaceChildren(); return; }
+  const requirements = found.groups.find((group) => group.kind === "requirement")?.facts.length || 0;
+  const text = document.createElement("span");
+  text.textContent = requirements
+    ? `Every line here is ${name}. ${whole.format(requirements)} customer requirement${requirements === 1 ? " is" : "s are"} on file.`
+    : `Every line here is ${name}. ${whole.format(found.count)} customer note${found.count === 1 ? " is" : "s are"} on file, none of them a requirement.`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "text-button";
+  button.textContent = (requirements || found.count) === 1 ? "Read it" : "Read them";
+  button.addEventListener("click", () => {
+    // With no line open yet there is no record to read them in: the first line here is opened.
+    if (!state.filtered.some((record) => record.sourceRow === state.selectedRow) && state.filtered.length) {
+      state.selectedRow = state.filtered[0].sourceRow;
+      renderTable();
+    }
+    jumpToBlock("customer");
+  });
+  banner.replaceChildren(text, button);
+  banner.hidden = false;
+}
+
+// Beside the list the record scrolls by itself, so only it moves. Stacked under the list on a
+// narrow screen it is part of the page, and the page moves.
+function jumpToBlock(key) {
+  const block = $("recordPaneFields").querySelector(`[data-block="${key}"]`);
+  if (!block) return;
+  const pane = $("recordPane");
+  if (getComputedStyle(pane).overflowY === "visible") { block.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+  const head = pane.querySelector(".record-head")?.offsetHeight || 0;
+  pane.scrollTo({ top: block.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - head, behavior: "smooth" });
+}
+
+// The record reads in the order the questions come up: what this order asked for, what the
+// customer needs, what the part is, how it ran, where it has been before, where to look further.
+function renderRecordPane(record, waiting = false) {
+  $("recordPane").classList.toggle("is-waiting", !record);
+  // The pane says which line it shows, so a check can tell a record left over from another line.
+  if (record) $("recordPane").dataset.sourceRow = String(record.sourceRow); else delete $("recordPane").dataset.sourceRow;
   if (!record) {
-    $("recordPaneTitle").textContent = "No matching line item";
-    $("recordPaneMeta").textContent = "";
-    $("recordPaneFields").replaceChildren();
+    state.shownRow = null;
+    $("recordPaneTitle").textContent = waiting ? "Search to open a record" : "No matching line";
+    $("recordPaneMeta").replaceChildren(document.createTextNode(waiting
+      ? "Type a part number, work order, customer or spec above, or pick any line in the list."
+      : "Nothing in the export matches this search and these filters."));
+    $("recordGlance").replaceChildren();
+    const hint = document.createElement("p");
+    hint.className = "record-quiet record-start";
+    hint.textContent = waiting
+      ? "A record reads in this order: what the order asked for, what the customer needs, the part, how it ran, and where the part has been before."
+      : "Check the spelling, or use Clear to start again.";
+    $("recordPaneFields").replaceChildren(hint);
+    $("recordPane").scrollTop = 0;
     return;
   }
   const woLabel = !record.wo ? "WO —" : /^wo/i.test(record.wo) ? record.wo : `WO ${record.wo}`;
   $("recordPaneTitle").textContent = `${record.customer || "Unknown customer"} · ${woLabel}`;
-  $("recordPaneMeta").textContent = `Source row ${whole.format(record.sourceRow)}`;
-  const fields = [
-    ["Received", formatDate(record.date)],
-    ["WO", record.wo],
-    ["Customer", record.customer],
-    ["Part ID", record.part],
-    ["Line Description", record.description],
-    ["Unit Price", formatMoney(record.price)],
-    ["Process", record.process],
-    ["Router Forms", record.router],
-    ["Special Instructions", record.special],
-    ["End User", record.endUser],
-  ];
-  const lookup = renderRecordLookup(record);
-  const surfaceArea = renderRecordSurfaceArea(record);
-  const sections = fields.flatMap(([label, value]) => {
-    const section = document.createElement("section");
-    section.className = "record-field";
-    const heading = document.createElement("strong"); heading.textContent = label;
-    section.append(heading);
-    const chips = label === "Router Forms" ? renderRouterChips(value, false) : null;
-    if (chips) {
-      chips.title = value;
-      section.append(chips);
-    } else {
-      const content = document.createElement("p"); content.textContent = value || "—";
-      section.append(content);
+  renderRecordSub(record);
+
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  const field = (label, ...content) => { const section = el("section", "record-field"); section.append(el("strong", "", label), ...content); return section; };
+  const block = (key, title, ...content) => {
+    const section = el("section", "record-block");
+    section.dataset.block = key;
+    section.append(el("h3", "", title), ...content.filter(Boolean));
+    return section;
+  };
+
+  const customerNotes = renderRecordCustomerNotes(record);
+  const chips = renderRouterChips(record.router, false);
+  if (chips) chips.title = record.router;
+  const first = el("div", "record-col");
+  first.append(...[
+    block("order", "What this order asked for", renderRecordInstructions(record)),
+    customerNotes ? block("customer", "What the customer needs", customerNotes) : null,
+  ].filter(Boolean));
+  // Every line says its price here, a zero or a credit included, and says when it has none.
+  const priceField = field("Unit price", el("p", "", Number.isFinite(record.price) ? formatMoney(record.price) : "No price on this line"));
+  priceField.dataset.block = "price";
+  const second = el("div", "record-col");
+  second.append(
+    block("part", "The part",
+      field("Line description", el("p", "", record.description || "—")),
+      record.part ? field("Part ID", el("p", "", record.part)) : null,
+      priceField,
+      renderRecordSurfaceArea(record)),
+    block("ran", "How it ran",
+      record.process ? field("Process", el("p", "", record.process)) : null,
+      record.router ? field("Router forms", chips || el("p", "", record.router)) : null,
+      !record.process && !record.router ? el("p", "record-quiet", "No process or router is recorded on this line.") : null),
+    block("history", "Where it has been before", ...renderRecordHistory(record)),
+    block("further", "Look further", renderRecordLookup(record), el("p", "record-quiet", `Row ${whole.format(record.sourceRow)} of the export.`)),
+  );
+  $("recordPaneFields").replaceChildren(first, second);
+  renderRecordGlance(record);
+  // A different line opens at its top. The same line redrawn (its notes just arrived) stays put.
+  if (state.shownRow !== record.sourceRow) $("recordPane").scrollTop = 0;
+  state.shownRow = record.sourceRow;
+}
+
+// Under the title: when it came in, which part, and for whom. Only what the line has.
+function renderRecordSub(record) {
+  const text = (value) => document.createTextNode(value);
+  const mono = (value) => { const span = document.createElement("span"); span.className = "mono"; span.textContent = value; return span; };
+  const groups = [];
+  if (record.date) groups.push([text(`Received ${formatDate(record.date)}`)]);
+  if (record.partNumbers.length) groups.push([text(record.partNumbers.length === 1 ? "P/N " : "P/Ns "), mono(record.partNumbers.join(", "))]);
+  if (record.endUser && !/^(n\/?a|none|-+)$/i.test(record.endUser.trim())) groups.push([text(`End user ${record.endUser}`)]);
+  $("recordPaneMeta").replaceChildren(...groups.flatMap((group, index) => (index ? [text(" · "), ...group] : group)));
+}
+
+// The few numbers worth seeing before reading anything. A tile appears only when the line has
+// that fact, and each one jumps to the part of the record it comes from.
+function renderRecordGlance(record) {
+  const tiles = [];
+  const tile = (value, label, blockKey, key) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = key ? "glance-tile is-key" : "glance-tile";
+    const strong = document.createElement("strong"); strong.textContent = value;
+    const span = document.createElement("span"); span.textContent = label;
+    button.append(strong, span);
+    button.addEventListener("click", () => jumpToBlock(blockKey));
+    tiles.push(button);
+  };
+  if (state.customerNotes?.index) {
+    const { customer, endUser } = customerNotesFor(record, state.customerNotes.index);
+    const requirements = customer?.groups.find((group) => group.kind === "requirement")?.facts.length || 0;
+    if (requirements) tile(whole.format(requirements), requirements === 1 ? "Customer requirement" : "Customer requirements", "customer", true);
+    else if (customer?.count) tile(whole.format(customer.count), customer.count === 1 ? "Customer note" : "Customer notes", "customer");
+    else if (endUser) tile(whole.format(endUser.facts.length), "End user notes to check", "customer");
+  }
+  if (record.price > 0) tile(formatMoney(record.price), "Unit price", "price");
+  if (state.surfaceArea && record.surfaceAreaText) tile(record.surfaceAreaText, "Surface area per piece", "part");
+  const visits = record.partNumbers.length ? partHistory(state.partIndex, record.partNumbers[0]).visits.length : 0;
+  if (visits > 1) tile(whole.format(visits), "Work orders, this part", "history");
+  const steps = routerStepCount(parseRouterSteps(record.router));
+  if (steps) tile(whole.format(steps), steps === 1 ? "Router step" : "Router steps", "ran");
+  $("recordGlance").replaceChildren(...tiles);
+}
+
+// What was typed on the order. A long one opens on its first lines, with the rest one click away.
+function renderRecordInstructions(record) {
+  const section = document.createElement("section");
+  section.className = "record-field";
+  const heading = document.createElement("strong"); heading.textContent = "Special instructions";
+  section.append(heading);
+  const content = document.createElement("p");
+  if (!record.special) {
+    content.className = "record-quiet";
+    content.textContent = "Nothing was typed in Special Instructions on this line.";
+    section.append(content);
+    return section;
+  }
+  const fold = foldText(record.special);
+  content.textContent = fold.folded ? `${fold.head} …` : fold.head;
+  section.append(content);
+  if (fold.folded) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "text-button";
+    const more = `Show all (${whole.format(fold.length)} characters)`;
+    toggle.textContent = more;
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => {
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open));
+      content.textContent = open ? record.special : `${fold.head} …`;
+      toggle.textContent = open ? "Show less" : more;
+    });
+    section.append(toggle);
+  }
+  return section;
+}
+
+// Every work order this line's part number has come in on, newest first. Lines of one work order
+// are one row. Fee lines are left out. A line with no labeled part number has no history to show.
+function renderRecordHistory(record) {
+  const quiet = (text) => { const p = document.createElement("p"); p.className = "record-quiet"; p.textContent = text; return p; };
+  if (!record.partNumbers.length) return [quiet("This line has no labeled part number, so there is no part history to show.")];
+  const nodes = [];
+  const shown = record.partNumbers.slice(0, 3);
+  const listed = new Map();
+  for (const partNumber of shown) {
+    const history = partHistory(state.partIndex, partNumber);
+    const visits = history.visits;
+    // A drawing number and the customer's own number often travel together. The same work orders
+    // are listed once.
+    const signature = visits.map((visit) => visit.wo || visit.first.sourceRow).join("|");
+    if (visits.length > 1 && listed.has(signature)) {
+      nodes.push(quiet(`P/N ${partNumber} has come in on the same ${whole.format(visits.length)} work orders as P/N ${listed.get(signature)}.`));
+      continue;
     }
-    return label === "Line Description" && surfaceArea ? [section, surfaceArea] : [section];
-  });
-  $("recordPaneFields").replaceChildren(...(lookup ? [lookup, ...sections] : sections));
+    listed.set(signature, partNumber);
+    if (visits.length <= 1) {
+      nodes.push(quiet(`P/N ${partNumber} has come in on this work order only.`));
+      continue;
+    }
+    const price = history.priceMin == null
+      ? ""
+      : history.priceMin === history.priceMax
+        ? ` Unit price ${formatMoney(history.priceMin)} every time.`
+        : ` Unit price ${formatMoney(history.priceMin)} to ${formatMoney(history.priceMax)}.`;
+    nodes.push(quiet(`P/N ${partNumber} has come in on ${whole.format(visits.length)} work orders${history.since ? ` since ${formatDate(history.since)}` : ""}.${price}`));
+    const list = document.createElement("ul");
+    list.className = "record-history";
+    for (const visit of visits.slice(0, 6)) {
+      const item = document.createElement("li");
+      const current = Boolean(record.wo) && String(visit.wo).toUpperCase() === String(record.wo).toUpperCase();
+      if (current) item.className = "is-current";
+      const button = document.createElement("button");
+      button.type = "button";
+      const cell = (className, text) => { const span = document.createElement("span"); if (className) span.className = className; span.textContent = text; button.append(span); };
+      cell("", visit.date ? formatDate(visit.date) : "No date");
+      cell("h-wo", visit.wo || "—");
+      const otherCustomer = visit.customers.find((name) => name !== record.customer);
+      cell("h-note", [
+        current ? "this work order" : "",
+        visit.lines > 1 ? `${whole.format(visit.lines)} lines` : "",
+        otherCustomer || "",
+      ].filter(Boolean).join(" · "));
+      cell("h-price", visit.priceMin == null ? "—" : visit.priceMin === visit.priceMax ? formatMoney(visit.priceMin) : `${formatMoney(visit.priceMin)}–${formatMoney(visit.priceMax)}`);
+      if (!current) button.addEventListener("click", () => openRecord(visit.first, partNumber));
+      else button.disabled = true;
+      item.append(button);
+      list.append(item);
+    }
+    nodes.push(list);
+    const actions = document.createElement("div");
+    actions.className = "record-actions";
+    const action = (label, run) => { const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = label; button.addEventListener("click", run); actions.append(button); };
+    action(visits.length > 6 ? `Show all ${whole.format(visits.length)} work orders in the list` : "Show these lines in the list", () => scopeToPart(partNumber, record.sourceRow));
+    if (history.priceMin != null) action("Price history for this part", () => openPriceHistory(partNumber, record.sourceRow));
+    nodes.push(actions);
+  }
+  if (record.partNumbers.length > shown.length) nodes.push(quiet(`${whole.format(record.partNumbers.length - shown.length)} more part numbers are named on this line.`));
+  return nodes;
+}
+
+// The list becomes one part's lines, with a chosen line open. Used by the record's own links,
+// so the search and other filters are cleared to keep the result what the link said it would be.
+function scopeToPart(partNumber, selectRow) {
+  ["q", "process", "dateFrom", "dateTo"].forEach((id) => { $(id).value = ""; });
+  $("customer").value = "";
+  $("showZero").checked = true;
+  $("pn").value = partNumber;
+  state.linkedPart = partNumber;
+  state.selectedRow = selectRow;
+  applyFilters({ keepSelection: true });
+}
+
+// Opens a line from the record's history. If the list already holds it, the list is left alone.
+function openRecord(target, partNumber) {
+  if (state.filtered.slice(0, state.limit).includes(target)) {
+    state.selectedRow = target.sourceRow;
+    renderTable();
+    revealSelectedRow();
+  } else {
+    scopeToPart(partNumber, target.sourceRow);
+  }
+  showRecordStart();
+}
+
+// Beside the list the record scrolls on its own and opens at its top. Stacked under the list it
+// does not scroll: the page does, so a record opened from another one is brought to its title.
+function showRecordStart() {
+  const pane = $("recordPane");
+  if (getComputedStyle(pane).overflowY !== "visible") return;
+  const bar = document.querySelector("header");
+  const covered = bar && ["sticky", "fixed"].includes(getComputedStyle(bar).position) ? bar.offsetHeight : 0;
+  window.scrollTo({ top: Math.max(0, pane.getBoundingClientRect().top + window.scrollY - covered - 8), behavior: "instant" });
+}
+
+function openPriceHistory(partNumber, selectRow) {
+  // The link means this part's whole history. Any other search, date range or price-gap setting
+  // is replaced, not kept.
+  const scoped = state.linkedPart === partNumber && $("pn").value === partNumber && $("showZero").checked
+    && !["q", "customer", "process", "dateFrom", "dateTo"].some((id) => $(id).value.trim());
+  if (!scoped) scopeToPart(partNumber, selectRow);
+  $("pricingAnalysis").open = true;
+  $("pricingAnalysis").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // One logged value in words: where it came from, so the lab can judge it before reuse.
@@ -1325,6 +1890,14 @@ function renderRecordSurfaceArea(record) {
   const heading = document.createElement("strong"); heading.textContent = "Surface area";
   section.append(heading);
   const line = (className, text) => { const p = document.createElement("p"); p.className = className; p.textContent = text; section.append(p); return p; };
+  const asOf = state.surfaceArea.asOf;
+  // Most lines have nothing logged. That takes one quiet line, not a section.
+  if (!parts.length && !workOrder.length) {
+    line("record-sa-none", `${record.partNumbers.length ? "None in the lab's logs for this part number" : "None in the lab's logs. This line has no labeled part number to match"}${asOf ? ` (logs through ${formatDate(asOf)})` : ""}.`);
+    return section;
+  }
+  const age = exportAgeDays(asOf);
+  if (age != null && age > STALE_SURFACE_AREA_DAYS) line("record-sa-stale", `The lab's logs here stop at ${formatDate(asOf)}. A surface area posted since then is not shown.`);
 
   // One agreed value leads as the number to reuse. Values that differ are all listed, none picked.
   for (const part of parts) {
@@ -1348,7 +1921,73 @@ function renderRecordSurfaceArea(record) {
     line("record-sa-sub", parts.length ? "Other lines logged on this work order" : "Logged on this work order");
     for (const entry of workOrder) line("record-sa-row", `Line ${entry.line ?? "—"} · ${entry.pn} · ${formatSurfaceArea(entry.sa)}`);
   }
-  line("record-sa-foot", `From the lab's logs${state.surfaceArea.asOf ? ` through ${formatDate(state.surfaceArea.asOf)}` : ""}. A reference: the lab confirms each value before it is used.`);
+  line("record-sa-foot", `From the lab's logs${asOf ? ` through ${formatDate(asOf)}` : ""}. A reference: the lab confirms each value before it is used.`);
+  return section;
+}
+
+// The ledger's notes are a copy. Past this many days old, the page says so.
+const STALE_NOTES_DAYS = 7;
+
+// What the ticket ledger holds on this line's customer: requirements open, the other kinds folded
+// with a count. Under it, folded, the end user's requirements when the end user is a different
+// customer. Absent when the hosted copy carries no customer notes. The record's block heading
+// names the section, so it has none of its own.
+function renderRecordCustomerNotes(record) {
+  if (!state.customerNotes) return null;
+  const { customer, endUser } = customerNotesFor(record, state.customerNotes.index);
+  const section = document.createElement("section");
+  section.className = "record-field record-notes";
+  const line = (className, text) => { const p = document.createElement("p"); p.className = className; p.textContent = text; section.append(p); return p; };
+  const list = (facts) => {
+    const ul = document.createElement("ul"); ul.className = "record-notes-list";
+    const recorded = (fact) => factSource(fact, (date) => `recorded ${formatDate(date)}`);
+    for (const fact of facts) {
+      const li = document.createElement("li");
+      const body = document.createElement("span"); body.className = "record-notes-text"; body.textContent = fact.text;
+      const source = document.createElement("span"); source.className = "record-notes-source"; source.textContent = recorded(fact);
+      li.append(body, source);
+      ul.append(li);
+    }
+    return ul;
+  };
+
+  if (state.customerNotes.failed) {
+    line("record-notes-stale", "The customer notes did not load, so none are shown. Reload the page to try again.");
+    return section;
+  }
+  const asOf = state.customerNotes.asOf;
+  const age = exportAgeDays(asOf);
+  if (age != null && age > STALE_NOTES_DAYS) line("record-notes-stale", `This copy of the ledger's notes is ${age} days old. Newer notes are missing, and notes withdrawn since then may still show.`);
+
+  if (customer) {
+    line("record-notes-who", `${customer.name} in the ticket ledger · ${whole.format(customer.count)} ${customer.count === 1 ? "fact" : "facts"}`);
+    if (customer.matchedFrom) {
+      line(customer.confirmed ? "record-notes-match" : "record-notes-match is-unconfirmed",
+        `Part Memory lists this customer as ${customer.matchedFrom}.${customer.confirmed ? "" : ` Treating it as ${customer.name} is proposed and not yet confirmed.`}`);
+    }
+    line("record-notes-scope", "These are about the customer, not this part or work order. Some apply to one part or one PO only.");
+    for (const group of customer.groups) {
+      const details = document.createElement("details");
+      details.className = "record-notes-group";
+      details.open = group.kind === "requirement";
+      const summary = document.createElement("summary"); summary.textContent = `${group.label} (${whole.format(group.facts.length)})`;
+      details.append(summary, list(group.facts));
+      section.append(details);
+    }
+  } else {
+    line("record-notes-none", record.customer ? `The ticket ledger has no notes on ${record.customer} yet. The customer may still have requirements.` : "The ticket ledger has no notes for this line: it has no customer.");
+  }
+  // The end user's requirements are folded and offered as something to check: they were recorded
+  // for the end user's own orders with QPC, and there can be many.
+  if (endUser) {
+    const details = document.createElement("details");
+    details.className = "record-notes-group record-notes-enduser";
+    const summary = document.createElement("summary"); summary.textContent = `Also on file for the end user, ${endUser.name} (${whole.format(endUser.facts.length)})`;
+    const caution = document.createElement("p"); caution.className = "record-notes-scope"; caution.textContent = `Recorded for ${endUser.name}'s own orders with QPC. Check whether each applies to this customer's order.`;
+    details.append(summary, caution, list(endUser.facts));
+    section.append(details);
+  }
+  line("record-notes-foot", `From the ticket ledger${asOf ? `, copied ${formatDate(asOf)}` : ", copy date unknown"}. A reference: the PO and the customer's own documents decide.`);
   return section;
 }
 
@@ -1533,7 +2172,11 @@ function renderRouterChips(value, compact) {
 
 function clearFilters() {
   ["q", "pn", "process", "dateFrom", "dateTo"].forEach((id) => { $(id).value = ""; });
-  $("customer").value = ""; $("showZero").checked = true; $("hideFees").checked = true; applyFilters();
+  $("customer").value = ""; $("showZero").checked = true; $("hideFees").checked = true;
+  state.linkedPart = null;
+  state.mentionsFor = null;
+  applyFilters();
+  $("q").focus({ preventScroll: true });
 }
 
 async function copyStat(event) {
@@ -1575,7 +2218,7 @@ async function copySummary() {
     ...(state.current ? [`Current price: ${formatMoney(state.current.price)} (last ${state.current.count} priced line${state.current.count === 1 ? "" : "s"}, since ${state.current.from})`] : []),
     `Median: ${formatMoney(stats.median)}`,
     `Trimmed average: ${formatMoney(stats.trimmedAverage)}`,
-    `P25–P75: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`,
+    `Middle 50%: ${formatMoney(stats.p25)}–${formatMoney(stats.p75)}`,
     `Latest: ${formatMoney(stats.latest)} (${stats.latestDate || "no date"})`,
   ].join("\n");
   try { await navigator.clipboard.writeText(text); confirmAction($("copyBtn"), "check", "Copied"); }
@@ -1594,12 +2237,28 @@ function exportCsv() {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-function toggleQuality() {
-  const hidden = $("qualityDetails").hidden;
-  $("qualityDetails").hidden = !hidden;
-  $("qualityToggle").setAttribute("aria-expanded", String(hidden));
-  $("qualityToggle").textContent = hidden ? "Hide details" : "View details";
-  $("qualityToggle").dataset.icon = hidden ? "chevron-up" : "chevron-down";
+// The import check opens from the menu, above the list, and closes from its own button.
+function toggleQuality(open = $("qualityDetails").hidden) {
+  $("qualityDetails").hidden = !open;
+  $("qualityToggle").setAttribute("aria-expanded", String(open));
+  if (open) $("qualityDetails").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function initAppMenu() {
+  $("appMenuBtn").addEventListener("click", () => toggleAppMenu());
+  document.addEventListener("click", (event) => {
+    if (!$("appMenuPop").hidden && !$("appMenu").contains(event.target)) toggleAppMenu(false);
+  });
+  $("appMenu").addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("appMenuPop").hidden) { toggleAppMenu(false); $("appMenuBtn").focus(); }
+  });
+  // Choosing a file leaves the page for the file picker, so the menu closes behind it.
+  $("reloadBtn").addEventListener("click", () => toggleAppMenu(false));
+}
+
+function toggleAppMenu(open = $("appMenuPop").hidden) {
+  $("appMenuPop").hidden = !open;
+  $("appMenuBtn").setAttribute("aria-expanded", String(open));
 }
 
 function toggleAdvancedFilters() {
