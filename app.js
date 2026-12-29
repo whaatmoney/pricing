@@ -321,8 +321,8 @@ async function loadHosted() {
     const dataset = buildDataset(rowsFromSnapshot(parseSnapshotText(text)), 0, "Hosted export");
     dataset.quality.workbookSheets = 1;
     dataset.quality.selectedSheet = "Hosted export";
-    // A file the person picked while this was downloading wins.
-    if (state.records.length) return;
+    // A file the person picked while this was downloading wins, even one with no usable lines.
+    if (state.file) return;
     showDataset(dataset, { name: info.fileName || info.file, sheetName: "Hosted export" });
     const age = exportAgeDays(info.exportDate);
     const stale = age != null && age > STALE_EXPORT_DAYS;
