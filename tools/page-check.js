@@ -41,10 +41,12 @@ export function pageCheck() {
     check("one line is open", Boolean(selected) && document.querySelectorAll(".reference-row.selected").length === 1);
     // A typed work order number opens that work order, not another line that mentions the digits.
     const typed = $("q").value.trim().toUpperCase().replace(/^WO\s*#?\s*/, "");
-    const wos = rows.map((row) => row.children[1]?.textContent.trim().toUpperCase());
+    // The work order cell is found by its field, wherever the column sits. Hidden, these rules rest.
+    const woOf = (row) => row?.querySelector('td[data-field="wo"]')?.textContent.trim().toUpperCase() ?? null;
+    const wos = rows.map(woOf).filter((wo) => wo != null);
     // 90072 also answers to 90072WA: the number with a suffix that does not start with a digit.
     const same = (stored) => stored === typed || (/^\d+$/.test(typed) && stored.startsWith(typed) && !/^\d/.test(stored.slice(typed.length)));
-    if (typed && !/\s/.test(typed) && wos.some(same)) check("a typed work order opens that work order", selected && same(selected.children[1].textContent.trim().toUpperCase()) && same(wos[0]), `typed ${typed}, open ${selected?.children[1].textContent.trim()}, first row ${wos[0]}`);
+    if (typed && !/\s/.test(typed) && wos.some(same)) check("a typed work order opens that work order", selected && same(woOf(selected) || "") && same(wos[0]), `typed ${typed}, open ${woOf(selected)}, first row ${wos[0]}`);
     // Five digits that are no work order in the list must be said, not left to look like one.
     else if (/^\d{5}$/.test(typed)) check("a number that is no work order says so", !$("searchNote").hidden && /^No work order|no lines under the filters/.test($("searchNote").textContent), $("searchNote").textContent);
     check("the open line is in view in the list", selected && box(selected).top >= frame.top + head - 1 && box(selected).bottom <= frame.bottom + 1, selected ? `row ${Math.round(box(selected).top)} to ${Math.round(box(selected).bottom)}, list ${Math.round(frame.top + head)} to ${Math.round(frame.bottom)}` : "none");
@@ -60,10 +62,10 @@ export function pageCheck() {
   const pane = $("recordPane");
   const paneBox = box(pane);
   const title = $("recordPaneTitle");
-  const titleRow = title.textContent.match(/WO\s*([\w-]+)/i)?.[1] || "";
-  const selectedWo = document.querySelector(".reference-row.selected td:nth-child(2)")?.textContent.trim() || "";
+  const selectedRow = document.querySelector(".reference-row.selected")?.dataset.sourceRow || "";
   if (rows.length) {
-    check("the record is for the open line", !selectedWo || !titleRow || selectedWo.replace(/^WO\s*/i, "") === titleRow, `list ${selectedWo}, record ${titleRow}`);
+    // The pane carries the export row of the line it shows; it must be the line open in the list.
+    check("the record is for the open line", Boolean(selectedRow) && pane.dataset.sourceRow === selectedRow, `list row ${selectedRow || "none"}, record row ${pane.dataset.sourceRow || "none"}`);
     const tiles = [...document.querySelectorAll(".glance-tile")];
     // On a screen too narrow for two panes the record sits under the list, below the first screen.
     if (wide) {

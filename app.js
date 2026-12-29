@@ -1300,11 +1300,19 @@ function setColumnWidth(field, value, persist) {
   if (persist) saveColumns();
 }
 
+// A width the person sets by hand starts from the width on screen, which for the description is
+// the fitted one. The description's default width is what means "fit the list", so a hand-set
+// width that lands exactly on it is moved one pixel off and stays the person's own.
+function resizeColumn(field, value, persist) {
+  const asked = Math.round(Math.min(COLUMN_LIMITS.max, Math.max(COLUMN_LIMITS.min, value)));
+  setColumnWidth(field, field === "description" && asked === COLUMN_DEFAULTS.description ? asked + 1 : asked, persist);
+}
+
 function bindColumnResizer(grip, field) {
   let origin = null;
   grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    origin = { x: event.clientX, width: state.columns.widths[field] };
+    origin = { x: event.clientX, width: columnWidth(field) };
     try { grip.setPointerCapture(event.pointerId); } catch { /* Synthetic or stale pointer. */ }
     grip.classList.add("is-dragging");
     document.body.classList.add("is-resizing-x");
@@ -1313,7 +1321,7 @@ function bindColumnResizer(grip, field) {
   });
   grip.addEventListener("pointermove", (event) => {
     if (!origin) return;
-    setColumnWidth(field, origin.width + (event.clientX - origin.x), false);
+    resizeColumn(field, origin.width + (event.clientX - origin.x), false);
   });
   const finish = () => {
     if (!origin) return;
@@ -1327,8 +1335,8 @@ function bindColumnResizer(grip, field) {
   grip.addEventListener("lostpointercapture", finish);
   grip.addEventListener("dblclick", (event) => { event.stopPropagation(); setColumnWidth(field, COLUMN_DEFAULTS[field], true); });
   grip.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight") setColumnWidth(field, state.columns.widths[field] + 16, true);
-    else if (event.key === "ArrowLeft") setColumnWidth(field, state.columns.widths[field] - 16, true);
+    if (event.key === "ArrowRight") resizeColumn(field, columnWidth(field) + 16, true);
+    else if (event.key === "ArrowLeft") resizeColumn(field, columnWidth(field) - 16, true);
     else if (event.key === "Home" || event.key === "Enter") setColumnWidth(field, COLUMN_DEFAULTS[field], true);
     else return;
     event.preventDefault();
@@ -1464,6 +1472,7 @@ function renderTable() {
     if (record.sourceRow === state.selectedRow) tr.classList.add("selected");
     visibleColumns().forEach(([field], index) => {
       const td = document.createElement("td");
+      td.dataset.field = field;
       if (index < 3) td.classList.add(`sticky-${index + 1}`);
       if (field === "wo" || field === "part") td.classList.add("mono-cell");
       let value = record[field];
@@ -1601,6 +1610,8 @@ function jumpToBlock(key) {
 // customer needs, what the part is, how it ran, where it has been before, where to look further.
 function renderRecordPane(record, waiting = false) {
   $("recordPane").classList.toggle("is-waiting", !record);
+  // The pane says which line it shows, so a check can tell a record left over from another line.
+  if (record) $("recordPane").dataset.sourceRow = String(record.sourceRow); else delete $("recordPane").dataset.sourceRow;
   if (!record) {
     state.shownRow = null;
     $("recordPaneTitle").textContent = waiting ? "Search to open a record" : "No matching line";
@@ -1643,13 +1654,15 @@ function renderRecordPane(record, waiting = false) {
     block("order", "What this order asked for", renderRecordInstructions(record)),
     customerNotes ? block("customer", "What the customer needs", customerNotes) : null,
   ].filter(Boolean));
+  // Every line says its price here, a zero or a credit included, and says when it has none.
+  const priceField = field("Unit price", el("p", "", Number.isFinite(record.price) ? formatMoney(record.price) : "No price on this line"));
+  priceField.dataset.block = "price";
   const second = el("div", "record-col");
   second.append(
     block("part", "The part",
       field("Line description", el("p", "", record.description || "—")),
       record.part ? field("Part ID", el("p", "", record.part)) : null,
-      // Every line says its price here, a zero or a credit included, and says when it has none.
-      field("Unit price", el("p", "", Number.isFinite(record.price) ? formatMoney(record.price) : "No price on this line")),
+      priceField,
       renderRecordSurfaceArea(record)),
     block("ran", "How it ran",
       record.process ? field("Process", el("p", "", record.process)) : null,
@@ -1697,7 +1710,7 @@ function renderRecordGlance(record) {
     else if (customer?.count) tile(whole.format(customer.count), customer.count === 1 ? "Customer note" : "Customer notes", "customer");
     else if (endUser) tile(whole.format(endUser.facts.length), "End user notes to check", "customer");
   }
-  if (record.price > 0) tile(formatMoney(record.price), "Unit price", "history");
+  if (record.price > 0) tile(formatMoney(record.price), "Unit price", "price");
   if (state.surfaceArea && record.surfaceAreaText) tile(record.surfaceAreaText, "Surface area per piece", "part");
   const visits = record.partNumbers.length ? partHistory(state.partIndex, record.partNumbers[0]).visits.length : 0;
   if (visits > 1) tile(whole.format(visits), "Work orders, this part", "history");
