@@ -19,8 +19,11 @@ export const KIND_LABELS = { requirement: "Requirements", terms: "Terms", contac
 // "Acme Engineering LLC" are two customers. See buildCustomerNotesIndex for how it is used.
 const FORMS = { INC: "INC", INCORPORATED: "INC", LLC: "LLC", "L L C": "LLC", CORP: "CORP", CORPORATION: "CORP", CO: "CO", COMPANY: "CO", LTD: "LTD", LP: "LP" };
 const FORM = /(?: (?:INC|INCORPORATED|LLC|L L C|CORP|CORPORATION|CO|COMPANY|LTD|LP))+$/;
+//
+// Letters and digits of any alphabet count. An accent is folded onto its letter ("É" reads as
+// "E"), so "Éon Fixtures" is EONFIXTURES and can never be taken for "On Fixtures".
 export function customerName(value) {
-  const words = text(value).toUpperCase().replace(/&/g, " AND ").replace(/[^A-Z0-9]+/g, " ").trim();
+  const words = text(value).normalize("NFKD").replace(/\p{M}+/gu, "").toUpperCase().replace(/&/g, " AND ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const tail = (FORM.exec(words) || [""])[0];
   const form = (tail.match(/L L C|[A-Z]+/g) || []).map((word) => FORMS[word]).join(" ");
   return { key: words.slice(0, words.length - tail.length).replace(/ /g, ""), form };

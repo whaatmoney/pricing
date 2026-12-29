@@ -1261,6 +1261,13 @@ function applyStickyOffsets() {
   const width = (index) => (visible[index] ? columnWidth(visible[index][0]) : 0);
   table.style.setProperty("--sticky-1-w", `${width(0)}px`);
   table.style.setProperty("--sticky-2-w", `${width(0) + width(1)}px`);
+  // The first three columns stay put while the rest scroll sideways. In a narrow list they would
+  // cover the others, so only as many stay put as leave the widest other column in full view.
+  const room = $("tableWrap").clientWidth;
+  const widest = Math.max(0, ...visible.slice(3).map(([field]) => columnWidth(field)));
+  let pinned = Math.min(3, visible.length);
+  if (room > 0) while (pinned > 0 && room - (width(0) + (pinned > 1 ? width(1) : 0) + (pinned > 2 ? width(2) : 0)) < widest + 16) pinned -= 1;
+  table.dataset.pinned = String(pinned);
   // A stated width is what makes the browser hold each column to its own width.
   table.style.width = `${visible.reduce((total, [field]) => total + columnWidth(field), 0)}px`;
 }
@@ -1818,6 +1825,17 @@ function openRecord(target, partNumber) {
   } else {
     scopeToPart(partNumber, target.sourceRow);
   }
+  showRecordStart();
+}
+
+// Beside the list the record scrolls on its own and opens at its top. Stacked under the list it
+// does not scroll: the page does, so a record opened from another one is brought to its title.
+function showRecordStart() {
+  const pane = $("recordPane");
+  if (getComputedStyle(pane).overflowY !== "visible") return;
+  const bar = document.querySelector("header");
+  const covered = bar && ["sticky", "fixed"].includes(getComputedStyle(bar).position) ? bar.offsetHeight : 0;
+  window.scrollTo({ top: Math.max(0, pane.getBoundingClientRect().top + window.scrollY - covered - 8), behavior: "instant" });
 }
 
 function openPriceHistory(partNumber, selectRow) {

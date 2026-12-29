@@ -266,3 +266,18 @@ test("a note saved with Windows line endings or a byte-order mark reads the same
   assert.deepEqual(windows, unix);
   assert.equal(notesBuiltOn("---\r\nbuilt: 2026-01-05\r\ntickets: 3\r\n---\r\n\r\n# Ledger\r\n"), "2026-01-05");
 });
+
+test("a letter outside A to Z is part of the name, never dropped", () => {
+  assert.equal(customerKey("Éon Fixtures LLC"), "EONFIXTURES");
+  assert.notEqual(customerKey("Éon Fixtures LLC"), customerKey("On Fixtures LLC"));
+  assert.notEqual(customerKey("Ωmega Seals"), customerKey("mega Seals"));
+  assert.equal(customerKey("ＡＣＭＥ Valve"), "ACMEVALVE");
+  const index = buildCustomerNotesIndex({ customers: [{ name: "Éon Fixtures LLC", facts: [fact(1, "requirement")] }] });
+  assert.equal(customerNotesFor({ customer: "EON FIXTURES LLC" }, index).customer.name, "Éon Fixtures LLC");
+  assert.equal(customerNotesFor({ customer: "ON FIXTURES LLC" }, index).customer, null);
+  assert.equal(customerNotesFor({ customer: "ACME VALVE", endUser: "ON FIXTURES LLC" }, index).endUser, null);
+  // Two such names each keep their own facts.
+  const both = buildCustomerNotesIndex({ customers: [{ name: "Éon Fixtures", facts: [fact(1, "note")] }, { name: "On Fixtures", facts: [fact(2, "note")] }] });
+  assert.equal(customerNotesFor({ customer: "ON FIXTURES" }, both).customer.count, 1);
+  assert.equal(customerNotesFor({ customer: "EON FIXTURES" }, both).customer.count, 1);
+});

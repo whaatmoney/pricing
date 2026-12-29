@@ -407,6 +407,14 @@ th { padding: 0; text-align: left; white-space: nowrap; }
 .history-table .sticky-1 { left: 0; }
 .history-table .sticky-2 { left: var(--sticky-1-w); }
 .history-table .sticky-3 { left: var(--sticky-2-w); box-shadow: inset -1px 0 var(--line-strong); }
+/* A narrow list keeps fewer columns in place (app.js sets data-pinned), and the dividing line
+   moves to the last one that stays. */
+.history-table[data-pinned="0"] .sticky-1, .history-table[data-pinned="0"] .sticky-2, .history-table[data-pinned="1"] .sticky-2,
+.history-table[data-pinned="0"] .sticky-3, .history-table[data-pinned="1"] .sticky-3, .history-table[data-pinned="2"] .sticky-3 { left: auto; box-shadow: none; }
+.history-table[data-pinned="0"] td.sticky-1, .history-table[data-pinned="0"] td.sticky-2, .history-table[data-pinned="1"] td.sticky-2,
+.history-table[data-pinned="0"] td.sticky-3, .history-table[data-pinned="1"] td.sticky-3, .history-table[data-pinned="2"] td.sticky-3 { position: static; }
+.history-table[data-pinned="1"] .sticky-1, .history-table[data-pinned="2"] .sticky-2 { box-shadow: inset -1px 0 var(--line-strong); }
+.history-table[data-pinned="0"] .reference-row.selected td.sticky-3, .history-table[data-pinned="1"] .reference-row.selected td.sticky-3, .history-table[data-pinned="2"] .reference-row.selected td.sticky-3 { box-shadow: none; }
 .history-table thead th { position: sticky; background: var(--surface-subtle); border-bottom: 1px solid var(--line-strong); }
 .history-table thead th:not(.sticky-1):not(.sticky-2):not(.sticky-3) { position: relative; }
 .col-resizer { position: absolute; top: 0; bottom: 0; right: -4px; width: 9px; z-index: 3; cursor: col-resize; touch-action: none; }
