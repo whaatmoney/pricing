@@ -61,6 +61,8 @@ The workbook is read in the browser. The app makes no request containing workboo
 
 When the app is served with a `data/latest.json` file beside it, it loads the export that file names by itself and says in the header which export it is and how old. QPC's signed-in site is published that way by a private script; this public page has no such file and waits for a workbook as before.
 
+The header warns when the hosted export is old: "N days old, a newer export is missing". An export is old after 8 days, which suits one export a week. The info file can carry `staleAfterDays` to shorten that (3 when exports come every weekday: Friday's export is 3 days old on Monday morning and never older on a normal week). A value that is not a whole number from 1 to 8 is ignored, so the file can never quiet the warning for longer than 8 days.
+
 ### Surface area
 
 When `data/latest.json` also names a surface-area file (`surfaceArea.file`), the app loads it and shows, on each line item, the surface area the lab has logged for that part number: one piece, in square feet, printed exactly as logged, with the work order, date and who posted it. The table gets an "SA per piece" column.
